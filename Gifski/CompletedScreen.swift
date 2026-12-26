@@ -1,11 +1,8 @@
 import SwiftUI
 import UserNotifications
-import StoreKit
 
 struct CompletedScreen: View {
 	@Environment(AppState.self) private var appState
-	@Environment(\.requestReview) private var requestReview
-	@AppStorage("conversionCount") private var conversionCount = 0
 	@State private var isFileExporterPresented = false
 	@State private var isShowingContent = false
 	@State private var isCopyWarning1Presented = false
@@ -96,7 +93,6 @@ struct CompletedScreen: View {
 			NSApp.requestUserAttention(.informationalRequest)
 			showNotificationIfNeeded()
 			showDragTipIfNeeded()
-			requestReviewIfNeeded()
 		}
 	}
 
@@ -180,18 +176,6 @@ struct CompletedScreen: View {
 		notification.sound = .default
 		let request = UNNotificationRequest(identifier: "conversionCompleted", content: notification, trigger: nil)
 		UNUserNotificationCenter.current().add(request)
-	}
-
-	private func requestReviewIfNeeded() {
-		conversionCount += 1
-
-		guard conversionCount == 5 else {
-			return
-		}
-
-		#if !DEBUG
-		requestReview()
-		#endif
 	}
 
 	private func showDragTipIfNeeded() {

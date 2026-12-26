@@ -135,39 +135,6 @@ extension NSView {
 }
 
 
-struct SendFeedbackButton: View {
-	var body: some View {
-		Link(
-			"Support & Feedback",
-			systemImage: "exclamationmark.bubble",
-			destination: SSApp.appFeedbackUrl()
-		)
-	}
-}
-
-
-struct ShareAppButton: View {
-	let appStoreID: String
-
-	var body: some View {
-		ShareLink("Share App", item: "https://apps.apple.com/app/id\(appStoreID)")
-	}
-}
-
-
-struct RateOnAppStoreButton: View {
-	let appStoreID: String
-
-	var body: some View {
-		Link(
-			"Rate App",
-			systemImage: "star",
-			destination: URL(string: "itms-apps://apps.apple.com/app/id\(appStoreID)?action=write-review")!
-		)
-	}
-}
-
-
 // NOTE: This is moot with macOS 12, but `.values` property provided is super buggy and crashes a lot.
 extension Publisher where Failure == Never {
 	var toAsyncSequence: some AsyncSequence<Output, Failure> {
@@ -1704,14 +1671,6 @@ extension SSApp {
 
 extension SSApp {
 	static func setUpExternalEventListeners() {
-		DistributedNotificationCenter.default.publisher(for: .init("\(SSApp.idString):openSendFeedback"))
-			.sink { _ in
-				DispatchQueue.main.async {
-					appFeedbackUrl().open()
-				}
-			}
-			.storeForever()
-
 		DistributedNotificationCenter.default.publisher(for: .init("\(idString):copyDebugInfo"))
 			.sink { _ in
 				DispatchQueue.main.async {
@@ -1731,18 +1690,6 @@ extension SSApp {
 		\(Device.hardwareModel)
 		\(Device.architecture)
 		"""
-	}
-
-	/**
-	- Note: Call this lazily only when actually needed as otherwise it won't get the live info.
-	*/
-	static func appFeedbackUrl() -> URL {
-		let info: [String: String] = [
-			"product": name,
-			"metadata": debugInfo
-		]
-
-		return URL("https://sindresorhus.com/feedback").settingQueryItems(from: info)
 	}
 }
 

@@ -60,7 +60,7 @@ struct AppMain: App {
 				Link(
 					"Source Code",
 					systemImage: "chevron.left.forwardslash.chevron.right",
-					destination: "https://github.com/sindresorhus/Gifski"
+					destination: "https://github.com/Flowerwreath/Gifski"
 				)
 				Link(
 					"Gifski Library",
@@ -68,13 +68,9 @@ struct AppMain: App {
 					destination: "https://github.com/ImageOptim/gifski"
 				)
 				Divider()
-				RateOnAppStoreButton(appStoreID: "1351639930")
-				ShareAppButton(appStoreID: "1351639930")
-				Divider()
 				Button("Copy Logs", systemImage: "doc.on.clipboard") {
 					appState.copyDiagnosticLogs()
 				}
-				SendFeedbackButton()
 			}
 		}
 		Settings {
