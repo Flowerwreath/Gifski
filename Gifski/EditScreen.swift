@@ -34,6 +34,7 @@ struct EditScreen: View {
 
 private struct _EditScreen: View {
 	@Environment(AppState.self) private var appState
+	@Default(.outputFormat) private var outputFormat
 	@Default(.outputQuality) private var outputQuality
 	@Default(.bounceGIF) private var bounceGIF
 	@Default(.outputFPS) private var frameRate
@@ -154,6 +155,9 @@ private struct _EditScreen: View {
 			estimatedFileSizeModel.duration = metadata.duration
 			updateBackgroundWorkOnSettingsChange()
 		}
+		.onChange(of: outputFormat) {
+			updateBackgroundWorkOnSettingsChange()
+		}
 		// TODO: Make these a single call when tuples are equatable.
 		.onChange(of: resizableDimensions) {
 			updateBackgroundWorkOnSettingsChange()
@@ -183,7 +187,7 @@ private struct _EditScreen: View {
 		}
 		.alert2(
 			"Reverse Playback Preview Limitation",
-			message: "Reverse playback may stutter when the video has a low keyframe rate. The GIF will not have the same stutter.",
+			message: "Reverse playback may stutter when the video has a low keyframe rate. The \(outputFormat.title) will not have the same stutter.",
 			isPresented: $isReversePlaybackWarningPresented
 		)
 		.dialogSuppressionToggle(isSuppressed: $suppressKeyframeWarning)
@@ -552,6 +556,16 @@ private struct _EditScreen: View {
 	private var bottomBar: some View {
 		HStack {
 			Spacer()
+			Picker("Format", selection: $outputFormat) {
+				ForEach(OutputFormat.allCases, id: \.self) {
+					Text($0.title)
+				}
+			}
+			.pickerStyle(.segmented)
+			.labelsHidden()
+			.fixedSize()
+			.help("Output format")
+			.disabled(isPreparingConversion)
 			Button("Convert") {
 				convert()
 			}
@@ -605,6 +619,7 @@ private struct _EditScreen: View {
 				}
 
 				if
+					conversion.format == .gif,
 					!skipLargeGIFWarning,
 					!suppressLargeGIFWarning,
 					resizableDimensions.pixels.longestSide >= 1200,
@@ -659,7 +674,8 @@ private struct _EditScreen: View {
 			loopDelay: Defaults[.loopDelay],
 			// `CGImage.cropping(to:)` is expensive for 4K frames, so keep the no-crop path as `nil`.
 			crop: outputCropRect.isReset ? nil : outputCropRect,
-			trackPreferredTransform: metadata.trackPreferredTransform
+			trackPreferredTransform: metadata.trackPreferredTransform,
+			format: outputFormat
 		)
 	}
 
@@ -1161,6 +1177,7 @@ private struct QualitySetting: View {
 }
 
 private struct LoopSetting: View {
+	@Default(.outputFormat) private var outputFormat
 	@Default(.loopGIF) private var loop
 	@Default(.bounceGIF) private var bounce
 	@Default(.loopDelay) private var loopDelay
@@ -1215,7 +1232,7 @@ private struct LoopSetting: View {
 		.onChange(of: loop) {
 			if loop {
 				loopCount = 0
-			} else {
+			} else if outputFormat == .gif {
 				showConversionCompletedAnimationWarningIfNeeded()
 			}
 		}

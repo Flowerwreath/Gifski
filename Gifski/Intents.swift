@@ -152,7 +152,7 @@ struct CreateCropIntent: AppIntent {
 
 	static let description = IntentDescription(
 		"""
-		Creates a crop to pass into the “Convert Video to Animated GIF” action.
+		Creates a crop to pass into the “Convert Video to Animated GIF or WebP” action.
 		""",
 		searchKeywords: [
 			"video",
@@ -251,20 +251,21 @@ struct CreateCropIntent: AppIntent {
 }
 
 struct ConvertIntent: AppIntent, ProgressReportingIntent {
-	static let title: LocalizedStringResource = "Convert Video to Animated GIF"
+	static let title: LocalizedStringResource = "Convert Video to Animated GIF or WebP"
 
 	static let description = IntentDescription(
 		"""
-		Converts a video to a high-quality animated GIF.
+		Converts a video to a high-quality animated GIF or WebP.
 		""",
 		searchKeywords: [
 			"video",
 			"conversion",
 			"converter",
 			"mp4",
-			"mov"
+			"mov",
+			"webp"
 		],
-		resultValueName: "Animated GIF"
+		resultValueName: "Animated Image"
 	)
 
 	@Parameter(
@@ -275,6 +276,12 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 		]
 	)
 	var video: IntentFile
+
+	@Parameter(
+		description: "The format of the animated image.",
+		default: OutputFormat.gif
+	)
+	var format: OutputFormat
 
 	@Parameter(
 		default: 1,
@@ -290,13 +297,13 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	var frameRate: Int?
 
 	@Parameter(
-		description: "Makes the GIF loop forever.",
+		description: "Makes the animation loop forever.",
 		default: true
 	)
 	var loop: Bool
 
 	@Parameter(
-		description: "Makes the GIF play forward and then backwards.",
+		description: "Makes the animation play forward and then backwards.",
 		default: false
 	)
 	var bounce: Bool
@@ -334,7 +341,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	var crop: Crop_AppEntity?
 
 	@Parameter(
-		description: "Whether it should generate only a single frame preview of the GIF.",
+		description: "Whether it should generate only a single frame preview of the animation.",
 		default: false
 	)
 	var isPreview: Bool
@@ -344,7 +351,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	static var parameterSummary: some ParameterSummary {
 		Switch(\.$dimensionsType) {
 			Case(.pixels) {
-				Summary("Convert \(\.$video) to animated GIF") {
+				Summary("Convert \(\.$video) to animated \(\.$format)") {
 					\.$quality
 					\.$frameRate
 					\.$loop
@@ -357,7 +364,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 				}
 			}
 			DefaultCase {
-				Summary("Convert \(\.$video) to animated GIF") {
+				Summary("Convert \(\.$video) to animated \(\.$format)") {
 					\.$quality
 					\.$frameRate
 					\.$loop
@@ -379,17 +386,17 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			try? videoURL.delete()
 		}
 
-		let data = try await generateGIF(videoURL: videoURL)
+		let data = try await generateAnimatedImage(videoURL: videoURL)
 
 		let file = data.toIntentFile(
-			contentType: .gif,
+			contentType: format.contentType,
 			filename: videoURL.filenameWithoutExtension
 		)
 
 		return .result(value: file)
 	}
 
-	private func generateGIF(videoURL: URL) async throws -> Data {
+	private func generateAnimatedImage(videoURL: URL) async throws -> Data {
 		let (videoAsset, metadata) = try await VideoValidator.validate(videoURL)
 		let outputSettings = try outputSettings(metadataDimensions: metadata.dimensions)
 
@@ -406,7 +413,8 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			return try await GIFGenerator.convertOneFrame(
 				frame: croppedFrame,
 				dimensions: outputSettings.dimensions,
-				quality: quality
+				quality: quality,
+				format: format
 			)
 		}
 
@@ -439,7 +447,8 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			loop: loop ? .forever : .never,
 			bounce: bounce,
 			crop: outputSettings.cropRect,
-			trackPreferredTransform: try? await videoAsset.firstVideoTrack?.load(.preferredTransform)
+			trackPreferredTransform: try? await videoAsset.firstVideoTrack?.load(.preferredTransform),
+			format: format
 		)
 	}
 

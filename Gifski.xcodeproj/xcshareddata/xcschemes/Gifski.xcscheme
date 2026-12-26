@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "E3AE62821E5CD2F300035A2F"
-               BuildableName = "Gifski.app"
+               BuildableName = "Gifski WebP.app"
                BlueprintName = "Gifski"
                ReferencedContainer = "container:Gifski.xcodeproj">
             </BuildableReference>
@@ -32,7 +32,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E3AE62821E5CD2F300035A2F"
-            BuildableName = "Gifski.app"
+            BuildableName = "Gifski WebP.app"
             BlueprintName = "Gifski"
             ReferencedContainer = "container:Gifski.xcodeproj">
          </BuildableReference>
@@ -68,7 +68,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E3AE62821E5CD2F300035A2F"
-            BuildableName = "Gifski.app"
+            BuildableName = "Gifski WebP.app"
             BlueprintName = "Gifski"
             ReferencedContainer = "container:Gifski.xcodeproj">
          </BuildableReference>
@@ -97,7 +97,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E3AE62821E5CD2F300035A2F"
-            BuildableName = "Gifski.app"
+            BuildableName = "Gifski WebP.app"
             BlueprintName = "Gifski"
             ReferencedContainer = "container:Gifski.xcodeproj">
          </BuildableReference>

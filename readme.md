@@ -17,6 +17,14 @@ Gifski supports all the video formats that macOS supports (`.mp4` or `.mov` with
 
 Gifski has a bunch of settings like changing dimensions, speed, frame rate, quality, cropping, looping, and more.
 
+## About this fork
+
+This fork adds animated WebP output. Choose between GIF and WebP next to the “Convert” button, or with the “Format” parameter of the Shortcuts action. WebP is encoded with [`libwebp`](https://chromium.googlesource.com/webm/libwebp).
+
+It uses its own name, bundle identifier, app group, and URL scheme (see `Config.xcconfig`), so it can be installed next to the App Store version. Crash reporting is disabled. The download links below are for the original app.
+
+To build it, you need Xcode 26 or later with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`), Rust, and SwiftLint. It is ad-hoc signed by default. The share extension only works when signed with a development team.
+
 ## Download
 
 [![](https://sindresorhus.com/assets/download-on-app-store-badge.svg)](https://apps.apple.com/app/id1351639930)

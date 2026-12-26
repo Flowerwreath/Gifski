@@ -80,7 +80,7 @@ struct Tests {
 		return try #require(pixelBuffer)
 	}
 
-	private func makeTestVideo() async throws -> URL {
+	fileprivate func makeTestVideo() async throws -> URL {
 		try await makeTestVideo(frameCount: 4) { frameNumber in
 			let color = UInt8(frameNumber * 60)
 			return try makePixelBuffer(red: color, green: 255 - color, blue: color / 2)
@@ -93,7 +93,7 @@ struct Tests {
 		}
 	}
 
-	private func makeTestVideo(
+	fileprivate func makeTestVideo(
 		frameCount: Int,
 		codec: AVVideoCodecType = .h264,
 		presentationTimeForFrame: (Int) -> CMTime = { .init(value: CMTimeValue($0), timescale: 2) },
@@ -214,7 +214,7 @@ struct Tests {
 		}
 	}
 
-	private func makePixelBuffer(
+	fileprivate func makePixelBuffer(
 		red: UInt8,
 		green: UInt8,
 		blue: UInt8
@@ -231,7 +231,7 @@ struct Tests {
 		}
 	}
 
-	private func makePixelBuffer(pixelColor: (_ x: Int, _ totalWidth: Int) -> (red: UInt8, green: UInt8, blue: UInt8)) throws -> CVPixelBuffer {
+	fileprivate func makePixelBuffer(pixelColor: (_ x: Int, _ totalWidth: Int) -> (red: UInt8, green: UInt8, blue: UInt8)) throws -> CVPixelBuffer {
 		var newPixelBuffer: CVPixelBuffer?
 		let status = CVPixelBufferCreate(
 			nil,
@@ -275,7 +275,7 @@ struct Tests {
 	/**
 	Left half opaque red, right half fully transparent.
 	*/
-	private func makeTransparentPixelBuffer() throws -> CVPixelBuffer {
+	fileprivate func makeTransparentPixelBuffer() throws -> CVPixelBuffer {
 		var newPixelBuffer: CVPixelBuffer?
 		let status = CVPixelBufferCreate(
 			nil,
@@ -316,7 +316,7 @@ struct Tests {
 		return pixelBuffer
 	}
 
-	private func transparentPixelCount(gifData: Data, frameIndex: Int) throws -> Int {
+	fileprivate func transparentPixelCount(gifData: Data, frameIndex: Int) throws -> Int {
 		let imageSource = try #require(CGImageSourceCreateWithData(gifData as CFData, nil))
 		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, frameIndex, nil))
 		return try transparentPixelCount(in: image)
@@ -325,7 +325,7 @@ struct Tests {
 	/**
 	Counts fully transparent pixels in a decoded image, independently of whether its format declares an alpha channel.
 	*/
-	private func transparentPixelCount(in image: CGImage) throws -> Int {
+	fileprivate func transparentPixelCount(in image: CGImage) throws -> Int {
 		let width = image.width
 		let height = image.height
 		var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -349,7 +349,7 @@ struct Tests {
 		return count
 	}
 
-	private func makeHorizontalSplitCGImage() throws -> CGImage {
+	fileprivate func makeHorizontalSplitCGImage() throws -> CGImage {
 		let pixelBuffer = try makeHorizontalSplitPixelBuffer()
 		var cgImage: CGImage?
 		let status = VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &cgImage)
@@ -362,13 +362,13 @@ struct Tests {
 		return CGImageSourceGetCount(imageSource)
 	}
 
-	private func imageDimensions(gifData: Data) throws -> CGSize {
+	fileprivate func imageDimensions(gifData: Data) throws -> CGSize {
 		let imageSource = try #require(CGImageSourceCreateWithData(gifData as CFData, nil))
 		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
 		return .init(width: image.width, height: image.height)
 	}
 
-	private func averageRedValue(gifData: Data, frameIndex: Int) throws -> Double {
+	fileprivate func averageRedValue(gifData: Data, frameIndex: Int) throws -> Double {
 		let imageSource = try #require(CGImageSourceCreateWithData(gifData as CFData, nil))
 		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, frameIndex, nil))
 		let width = image.width
@@ -1979,5 +1979,177 @@ struct LoopingPlayerTests {
 		finish(otherItem)
 		#expect(player.currentTime().seconds == 1)
 		#expect(otherPlayer.currentTime().seconds == 0)
+	}
+}
+
+/**
+These block a thread of the Swift concurrency thread pool while reading video frames. They run one at a time, as running all of them in parallel with the other video tests occupies the whole pool, which deadlocks `PreviewVideoCompositor`.
+*/
+@Suite(.serialized)
+struct AnimatedWebPTests {
+	private let helpers = Tests()
+
+	private func webPData(
+		from videoURL: URL,
+		timeRange: ClosedRange<Double>? = nil,
+		dimensions: (width: Int, height: Int) = (16, 16),
+		frameRate: Int = 2,
+		loop: Gifski.Loop = .never,
+		bounce: Bool = false,
+		loopDelay: Double = 0
+	) async throws -> Data {
+		try await GIFGenerator.run(
+			.init(
+				asset: AVURLAsset(url: videoURL),
+				sourceURL: videoURL,
+				timeRange: timeRange,
+				quality: 0.8,
+				dimensions: dimensions,
+				frameRate: frameRate,
+				loop: loop,
+				bounce: bounce,
+				loopDelay: loopDelay,
+				format: .webp
+			)
+		) { _ in }
+	}
+
+	private func webPFrameDurations(_ data: Data) throws -> [Double] {
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		return (0..<CGImageSourceGetCount(imageSource)).map { imageSource.webPFrameDuration(atIndex: $0) }
+	}
+
+	private func webPLoopCount(_ data: Data) throws -> Int {
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		let properties = try #require(CGImageSourceCopyProperties(imageSource, nil) as? [String: Any])
+		let webPProperties = try #require(properties[kCGImagePropertyWebPDictionary as String] as? [String: Any])
+		return try #require(webPProperties[kCGImagePropertyWebPLoopCount as String] as? Int)
+	}
+
+	private func isWebP(_ data: Data) -> Bool {
+		data.starts(with: Data("RIFF".utf8)) && data.dropFirst(8).starts(with: Data("WEBP".utf8))
+	}
+
+	@Test
+	func `animated WebP generation reads frames from video asset`() async throws {
+		let videoURL = try await helpers.makeTestVideo()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...1.5, dimensions: (8, 8))
+
+		#expect(isWebP(data))
+		#expect(try helpers.imageDimensions(gifData: data) == .init(width: 8, height: 8))
+		#expect(try webPFrameDurations(data) == [0.5, 0.5, 0.5, 0.5])
+
+		let redValues = try (0..<4).map { try helpers.averageRedValue(gifData: data, frameIndex: $0) }
+		#expect(zip(redValues, redValues.dropFirst()).allSatisfy { $1 > $0 + 20 })
+	}
+
+	@Test
+	func `animated WebP bounce plays the frames forward and then backward`() async throws {
+		let videoURL = try await helpers.makeTestVideo()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...1.5, bounce: true)
+
+		#expect(try webPFrameDurations(data) == [0.5, 0.5, 0.5, 0.5, 0.5])
+
+		let redValues = try (0..<5).map { try helpers.averageRedValue(gifData: data, frameIndex: $0) }
+		#expect(redValues[1] > redValues[0] + 20)
+		#expect(redValues[2] > redValues[1] + 20)
+		#expect(abs(redValues[3] - redValues[1]) < 10)
+		#expect(abs(redValues[4] - redValues[0]) < 10)
+	}
+
+	@Test(arguments: [
+		(Gifski.Loop.forever, 0),
+		(.never, 1),
+		(.count(3), 4)
+	])
+	func `animated WebP loop count is the number of times to play`(loop: Gifski.Loop, expectedLoopCount: Int) async throws {
+		let videoURL = try await helpers.makeTestVideo()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, loop: loop)
+		#expect(try webPLoopCount(data) == expectedLoopCount)
+	}
+
+	@Test
+	func `animated WebP loop delay extends the last frame`() async throws {
+		let videoURL = try await helpers.makeTestVideo()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...1.5, loop: .forever, loopDelay: 2)
+		#expect(try webPFrameDurations(data) == [0.5, 0.5, 0.5, 2])
+	}
+
+	@Test
+	func `animated WebP generation preserves alpha`() async throws {
+		let videoURL = try await helpers.makeTestVideo(frameCount: 3, codec: .proRes4444) { _ in
+			try helpers.makeTransparentPixelBuffer()
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...1)
+		let transparentCount = try helpers.transparentPixelCount(gifData: data, frameIndex: 0)
+		#expect(transparentCount > 96)
+		#expect(transparentCount < 160)
+	}
+
+	@Test
+	func `single WebP frame is resized to the requested dimensions`() async throws {
+		let data = try await GIFGenerator.convertOneFrame(
+			frame: try helpers.makeHorizontalSplitCGImage(),
+			dimensions: (width: 8, height: 4),
+			quality: 0.8,
+			format: .webp,
+			fast: true
+		)
+
+		#expect(isWebP(data))
+		#expect(try helpers.imageDimensions(gifData: data) == .init(width: 8, height: 4))
+
+		// The live preview loads a single frame like this.
+		_ = try await data.convertToTexture()
+	}
+
+	@Test
+	func `animated WebP preview keeps one texture per output frame when identical frames are merged`() async throws {
+		let videoURL = try await helpers.makeTestVideo(frameCount: 6) { frameNumber in
+			let color: UInt8 = frameNumber < 4 ? 0 : 200
+			return try helpers.makePixelBuffer(red: color, green: 0, blue: 0)
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...2.5)
+		let durations = try webPFrameDurations(data)
+		#expect(durations.count < 6)
+		#expect(abs(durations.reduce(0, +) - 3) < 0.001)
+
+		let textures = try await PreviewRenderer.shared.convertAnimatedWebPToTextures(webPData: data, frameRate: 2).value
+		#expect(textures.count == 6)
+	}
+
+	@Test
+	func `animated WebP encoder fails when a frame is missing`() throws {
+		let encoder = try WebPEncoder(quality: 1, loop: .never)
+		let image = try helpers.makeHorizontalSplitCGImage()
+		try encoder.addFrame(image, frameNumber: 0, presentationTimestamp: 0)
+		try encoder.addFrame(image, frameNumber: 2, presentationTimestamp: 1)
+		#expect(throws: WebPEncoder.Error.self) {
+			try encoder.finish()
+		}
 	}
 }

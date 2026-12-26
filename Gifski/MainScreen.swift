@@ -18,8 +18,8 @@ struct MainScreen: View {
 							.id(url)
 					case .conversion(let conversion):
 						ConversionScreen(conversion: conversion)
-					case .completed(let data, let url, let sourceURL):
-						CompletedScreen(data: data, url: url, sourceURL: sourceURL)
+					case .completed(let data, let url, let sourceURL, let format):
+						CompletedScreen(data: data, url: url, sourceURL: sourceURL, format: format)
 					}
 				}
 		}
@@ -35,7 +35,7 @@ struct MainScreen: View {
 			}
 		}
 		.fileDialogCustomizationID("import")
-		.fileDialogMessage("Choose a MP4 or MOV video to convert to an animated GIF")
+		.fileDialogMessage("Choose a MP4 or MOV video to convert to an animated GIF or WebP")
 		.fileDialogDefaultDirectory(.downloadsDirectory)
 //		.backgroundWithMaterial(.underWindowBackground, blendingMode: .behindWindow)
 		.alert(error: $appState.error)

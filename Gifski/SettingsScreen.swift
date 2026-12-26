@@ -6,7 +6,7 @@ struct SettingsScreen: View {
 	var body: some View {
 		Form {
 			Section {
-				Toggle("Automatically save GIFs to Downloads", isOn: $isAutoSaveToDownloadsEnabled)
+				Toggle("Automatically save converted files to Downloads", isOn: $isAutoSaveToDownloadsEnabled)
 			}
 		}
 		.padding(20)

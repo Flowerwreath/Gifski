@@ -98,6 +98,37 @@ extension PreviewRenderer {
 		}
 	}
 
+	/**
+	Returns one texture for each frame at the given frame rate.
+
+	The WebP encoder merges identical consecutive frames into a single longer frame, so the frames in the file cannot be indexed by time directly. Such a frame is repeated here, all pointing to the same texture.
+	*/
+	func convertAnimatedWebPToTextures(webPData: Data, frameRate: Int) -> ProgressableTask<Double, [SendableTexture?]> {
+		ProgressableTask { progressContinuation in
+			let imageSource = try CGImageSource.from(webPData)
+			let supportsCompressedTextures = self.supportsASTCCompressedTextures
+
+			var out = [SendableTexture?]()
+			var endTime = 0.0
+
+			for index in 0..<imageSource.count {
+				try Task.checkCancellation()
+				progressContinuation.yield(Double(index) / Double(imageSource.count))
+
+				let image = try imageSource.createImage(atIndex: index)
+				let texture = supportsCompressedTextures ? try self.convertToASTCTexture(cgImage: image) : try await self.convertToTexture(cgImage: image)
+				endTime += imageSource.webPFrameDuration(atIndex: index)
+
+				// Compare against the middle of each output frame, as WebP durations are rounded to milliseconds.
+				repeat {
+					out.append(texture)
+				} while (Double(out.count) + 0.5) / Double(frameRate) < endTime
+			}
+
+			return out
+		}
+	}
+
 	struct DepthTextureSize: Hashable {
 		let width: Int
 		let height: Int
@@ -131,6 +162,17 @@ extension PreviewRenderer {
 		depthTextureCache[size] = depthTexture
 
 		return depthTexture
+	}
+}
+
+extension CGImageSource {
+	/**
+	The duration of the given frame of an animated WebP in seconds.
+	*/
+	func webPFrameDuration(atIndex index: Int) -> Double {
+		let properties = CGImageSourceCopyPropertiesAtIndex(self, index, nil) as? [String: Any]
+		let webPProperties = properties?[kCGImagePropertyWebPDictionary as String] as? [String: Any]
+		return webPProperties?[kCGImagePropertyWebPUnclampedDelayTime as String] as? Double ?? 0
 	}
 }
 

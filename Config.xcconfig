@@ -1,2 +1,15 @@
 MARKETING_VERSION = 3.0.6
 CURRENT_PROJECT_VERSION = 95
+
+// Identity of this fork. It must differ from the App Store version of Gifski so both can be installed side by side.
+FORK_BUNDLE_IDENTIFIER = io.github.flowerwreath.GifskiWebP
+// No “group.” prefix, as Xcode requires a provisioning profile for that and ad-hoc signing has none. Use “group.…” or “<team ID>.…” when signing with a real team.
+// macOS denies ad-hoc signed apps access to the app group container, so the share extension only works when signed with a real team.
+FORK_APP_GROUP_IDENTIFIER = $(FORK_BUNDLE_IDENTIFIER).shared
+FORK_URL_SCHEME = gifski-webp
+FORK_DISPLAY_NAME = Gifski WebP
+
+// Ad-hoc signing (“Sign to Run Locally”). To sign with a real team, set the team ID here and change the identity to “Apple Development”.
+FORK_DEVELOPMENT_TEAM =
+FORK_CODE_SIGN_IDENTITY = -
+FORK_CODE_SIGN_STYLE = Manual

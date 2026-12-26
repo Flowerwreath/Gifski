@@ -20,6 +20,7 @@
 			<key>NSExportableTypes</key>
 			<array>
 				<string>com.compuserve.gif</string>
+				<string>org.webmproject.webp</string>
 				<string>public.mpeg-4</string>
 			</array>
 		</dict>
@@ -30,22 +31,26 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.sindresorhus.Gifski</string>
+			<string>$(FORK_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>gifski</string>
+				<string>$(FORK_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
+	<key>GifskiAppGroupIdentifier</key>
+	<string>$(FORK_APP_GROUP_IDENTIFIER)</string>
+	<key>GifskiURLScheme</key>
+	<string>$(FORK_URL_SCHEME)</string>
 	<key>MDItemKeywords</key>
-	<string>gif,convert,video</string>
+	<string>gif,webp,convert,video</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Convert to GIF with Gifski</string>
+				<string>Convert with $(FORK_DISPLAY_NAME)</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>convertToGIF</string>

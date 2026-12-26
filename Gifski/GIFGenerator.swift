@@ -4,7 +4,7 @@ import VideoToolbox
 @preconcurrency import AVFoundation
 
 actor GIFGenerator {
-	private var gifski: Gifski?
+	private var encoder: (any AnimatedImageEncoder)?
 	private(set) var sizeMultiplierForEstimation = 1.0
 
 	static func run(
@@ -22,24 +22,25 @@ actor GIFGenerator {
 	}
 
 	/**
-	Converts a single frame to GIF data.
+	Converts a single frame to image data in the given format.
 	*/
 	static func convertOneFrame(
 		frame: CGImage,
 		dimensions: (width: Int, height: Int)?,
 		quality: Double,
+		format: OutputFormat = .gif,
 		fast: Bool = false
 	) async throws -> Data {
-		let gifski = try Gifski(
+		let encoder = try format.makeEncoder(
 			dimensions: dimensions,
 			quality: quality,
 			loop: .never,
 			fast: fast
 		)
 
-		try gifski.addFrame(frame, presentationTimestamp: 0.0)
+		try encoder.addFrame(frame, frameNumber: 0, presentationTimestamp: 0)
 
-		return try gifski.finish()
+		return try encoder.finish()
 	}
 
 	deinit {
@@ -48,22 +49,22 @@ actor GIFGenerator {
 
 	// TODO: Make private.
 	/**
-	Converts a movie to GIF.
+	Converts a movie to an animated image in the format of the conversion.
 	*/
 	func run(
 		_ conversion: Conversion,
 		isEstimation: Bool = false,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
-		gifski = try Gifski(
+		encoder = try conversion.format.makeEncoder(
 			dimensions: conversion.dimensions,
 			quality: conversion.quality.clamped(to: 0.1...1),
 			loop: conversion.loop
 		)
 
 		defer {
-			// Ensure Gifski finishes no matter what.
-			gifski = nil
+			// Ensure the encoder finishes no matter what.
+			encoder = nil
 		}
 
 		let result = try await generateData(
@@ -78,7 +79,7 @@ actor GIFGenerator {
 	}
 
 	/**
-	Generates GIF data for the provided conversion.
+	Generates animated image data for the provided conversion.
 
 	- Parameters:
 		- conversion: The source information of the conversion.
@@ -122,7 +123,7 @@ actor GIFGenerator {
 		let totalFrameCount = totalFrameCount(for: conversion, sourceFrameCount: frameTimes.count)
 
 		var completedFrameCount = 0
-		gifski?.onProgress = {
+		encoder?.onProgress = {
 			let progress = Double(completedFrameCount.increment()) / Double(totalFrameCount)
 			onProgress(progress.clamped(to: 0...1)) // TODO: For some reason, when we use `bounce`, `totalFrameCount` can be 1 less than `completedFrameCount` on completion.
 		}
@@ -133,12 +134,12 @@ actor GIFGenerator {
 
 		print("Total frame count:", totalFrameCount)
 
-		guard let gifski else {
+		guard let encoder else {
 			throw CancellationError()
 		}
 
 		try addFrames(
-			to: gifski,
+			to: encoder,
 			reader: reader,
 			output: output,
 			frameTimes: frameTimes,
@@ -149,12 +150,12 @@ actor GIFGenerator {
 			loopDelayOffset: loopDelayOffset
 		)
 
-		return try gifski.finish()
+		return try encoder.finish()
 	}
 
 	// We intentionally do not use `withTaskCancellationHandler` to call `reader.cancelReading()` here because `AVAssetReader` is not thread-safe and concurrent `cancelReading()` + `copyNextSampleBuffer()` causes EXC_BAD_ACCESS crashes inside MediaToolbox. Instead, we rely on cooperative cancellation: `readFrames` checks `Task.checkCancellation()` each iteration and the `defer` block calls `cancelReading()` safely from the same thread.
 	private func addFrames(
-		to gifski: Gifski,
+		to encoder: any AnimatedImageEncoder,
 		reader: AVAssetReader,
 		output: AVAssetReaderVideoCompositionOutput,
 		frameTimes: [CMTime],
@@ -165,7 +166,7 @@ actor GIFGenerator {
 		loopDelayOffset: Double
 	) throws {
 		try readFrames(
-			to: gifski,
+			to: encoder,
 			reader: reader,
 			output: output,
 			frameTimes: frameTimes,
@@ -333,7 +334,7 @@ actor GIFGenerator {
 	}
 
 	private func readFrames(
-		to gifski: Gifski,
+		to encoder: any AnimatedImageEncoder,
 		reader: AVAssetReader,
 		output: AVAssetReaderVideoCompositionOutput,
 		frameTimes: [CMTime],
@@ -379,7 +380,7 @@ actor GIFGenerator {
 					sampleTime > frameTimes[frameNumber]
 				{
 					try addFrame(
-						to: gifski,
+						to: encoder,
 						image: image,
 						frameNumber: frameNumber,
 						presentationTimestamp: max(0, frameTimes[frameNumber].seconds - startTime) + loopDelayOffset,
@@ -403,7 +404,7 @@ actor GIFGenerator {
 
 			while frameNumber < frameTimes.count {
 				try addFrame(
-					to: gifski,
+					to: encoder,
 					image: image,
 					frameNumber: frameNumber,
 					presentationTimestamp: max(0, frameTimes[frameNumber].seconds - startTime) + loopDelayOffset,
@@ -456,7 +457,7 @@ actor GIFGenerator {
 	}
 
 	private func addFrame(
-		to gifski: Gifski,
+		to encoder: any AnimatedImageEncoder,
 		image: CGImage,
 		frameNumber: Int,
 		presentationTimestamp: Double,
@@ -466,11 +467,13 @@ actor GIFGenerator {
 		loopDelayOffset: Double
 	) throws {
 		do {
-			try gifski.addFrame(
+			try encoder.addFrame(
 				image,
 				frameNumber: frameNumber,
 				presentationTimestamp: presentationTimestamp
 			)
+		} catch let error as CancellationError {
+			throw error
 		} catch {
 			throw Error.addFrameFailed(error)
 		}
@@ -504,11 +507,13 @@ actor GIFGenerator {
 		}
 
 		do {
-			try gifski.addFrame(
+			try encoder.addFrame(
 				image,
 				frameNumber: reverseFrameNumber,
 				presentationTimestamp: max(0, TimeInterval(reverseFrameNumber) / frameRate) + loopDelayOffset
 			)
+		} catch let error as CancellationError {
+			throw error
 		} catch {
 			throw Error.addFrameFailed(error)
 		}
@@ -549,6 +554,7 @@ extension GIFGenerator {
 		var loopDelay = 0.0
 		var crop: CropRect?
 		var trackPreferredTransform: CGAffineTransform?
+		var format = OutputFormat.gif
 	}
 }
 

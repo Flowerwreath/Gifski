@@ -18,11 +18,12 @@ final class EstimatedFileSizeModel {
 	private var estimationTask: Task<Void, Never>?
 	private var durationTask: Task<Void, Never>?
 	private var estimateRequestID = 0
-	private var fileSizeEstimateCalibration = FileSizeEstimateCalibration()
+	// The formats compress very differently, so each one has its own calibration.
+	private var fileSizeEstimateCalibrations = [OutputFormat: FileSizeEstimateCalibration]()
 	private var isCancelled = false
 
-	private func formattedCalibratedNaiveEstimate(fromNaiveBytes naiveBytes: Double) -> String {
-		formattedFileSize(fileSizeEstimateCalibration.calibratedBytes(fromNaiveBytes: naiveBytes))
+	private func formattedCalibratedNaiveEstimate(fromNaiveBytes naiveBytes: Double, format: OutputFormat) -> String {
+		formattedFileSize(fileSizeEstimateCalibrations[format, default: .init()].calibratedBytes(fromNaiveBytes: naiveBytes))
 	}
 
 	private func formattedFileSize(_ bytes: Double) -> String {
@@ -65,11 +66,11 @@ final class EstimatedFileSizeModel {
 				return
 			}
 
-			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
-
 			guard let settings = getConversionSettings?() else {
 				return
 			}
+
+			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes, format: settings.format)
 
 			do {
 				let data = try await gifski.run(settings, isEstimation: true) { _ in }
@@ -84,7 +85,7 @@ final class EstimatedFileSizeModel {
 					return
 				}
 
-				fileSizeEstimateCalibration.update(naiveBytes: naiveBytes, betterBytes: fileSize)
+				fileSizeEstimateCalibrations[settings.format, default: .init()].update(naiveBytes: naiveBytes, betterBytes: fileSize)
 				estimatedFileSize = formattedFileSize(fileSize)
 			} catch {
 				guard
@@ -96,7 +97,7 @@ final class EstimatedFileSizeModel {
 				}
 
 				if case .notEnoughFrames = error as? GIFGenerator.Error {
-					estimatedFileSize = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
+					estimatedFileSize = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes, format: settings.format)
 				} else {
 					self.error = error
 				}

@@ -8,6 +8,7 @@ enum Constants {
 }
 
 extension Defaults.Keys {
+	static let outputFormat = Key<OutputFormat>("outputFormat", default: .gif)
 	static let outputQuality = Key<Double>("outputQuality", default: 1)
 	static let outputSpeed = Key<Double>("outputSpeed", default: 1)
 	static let outputFPS = Key<Int>("outputFPS", default: 10)
@@ -22,15 +23,20 @@ extension Defaults.Keys {
 enum Route: Hashable {
 	case edit(URL, AVAsset, AVAsset.VideoMetadata)
 	case conversion(GIFGenerator.Conversion)
-	case completed(Data, URL, sourceURL: URL)
+	case completed(Data, URL, sourceURL: URL, format: OutputFormat)
 }
 
-struct ExportableGIF: Transferable {
+struct ExportableAnimatedImage: Transferable {
 	let url: URL
+	let format: OutputFormat
 
 	static var transferRepresentation: some TransferRepresentation {
 		FileRepresentation(exportedContentType: .gif) { .init($0.url) }
 			// TODO: Does not work when using `.fileExporter`. (macOS 14.3)
 			.suggestedFileName { $0.url.filename }
+			.exportingCondition { $0.format == .gif }
+		FileRepresentation(exportedContentType: .webP) { .init($0.url) }
+			.suggestedFileName { $0.url.filename }
+			.exportingCondition { $0.format == .webp }
 	}
 }

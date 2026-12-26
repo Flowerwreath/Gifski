@@ -4718,6 +4718,98 @@ struct ImageView: NSViewRepresentable {
 }
 
 
+/**
+Plays animated image data in any format that ImageIO can animate, including WebP.
+*/
+struct AnimatedImageView: NSViewRepresentable {
+	final class PlayerView: NSView {
+		private var playbackID = 0
+		private(set) var data: Data?
+		private(set) var imageSize = CGSize.zero
+
+		override init(frame: CGRect) {
+			super.init(frame: frame)
+			wantsLayer = true
+			layer?.contentsGravity = .resizeAspect
+			setAccessibilityElement(true)
+			setAccessibilityRole(.image)
+		}
+
+		@available(*, unavailable)
+		required init?(coder: NSCoder) {
+			fatalError() // swiftlint:disable:this fatal_error_message
+		}
+
+		func play(_ data: Data) {
+			guard data != self.data else {
+				return
+			}
+
+			stop()
+			self.data = data
+
+			guard
+				let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
+				let firstImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
+			else {
+				return
+			}
+
+			imageSize = CGSize(width: firstImage.width, height: firstImage.height)
+			layer?.contents = firstImage
+
+			let playbackID = playbackID
+
+			// The block is called on the main thread.
+			CGAnimateImageDataWithBlock(data as CFData, nil) { [weak self] _, image, shouldStop in
+				guard
+					let self,
+					self.playbackID == playbackID
+				else {
+					shouldStop.pointee = true
+					return
+				}
+
+				layer?.contents = image
+			}
+		}
+
+		func stop() {
+			playbackID += 1
+			data = nil
+		}
+	}
+
+	let data: Data
+
+	func makeNSView(context: Context) -> PlayerView {
+		PlayerView()
+	}
+
+	func updateNSView(_ nsView: PlayerView, context: Context) {
+		nsView.play(data)
+	}
+
+	func sizeThatFits(_ proposal: ProposedViewSize, nsView: PlayerView, context: Context) -> CGSize? {
+		nsView.play(data)
+
+		guard
+			let size = proposal.toCGSize,
+			nsView.imageSize.width > 0,
+			nsView.imageSize.height > 0
+		else {
+			return nil
+		}
+
+		return nsView.imageSize.aspectFitInside(size)
+	}
+
+	static func dismantleNSView(_ nsView: PlayerView, coordinator: ()) {
+		nsView.stop()
+	}
+}
+
+
 extension ProposedViewSize {
 	var toCGSize: CGSize? {
 		guard
