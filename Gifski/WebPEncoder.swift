@@ -287,6 +287,12 @@ final class WebPEncoder {
 
 		options.anim_params.loop_count = Int32(loopCount)
 
+		// Below 100% quality, `libwebp` skips 8×8 blocks that are similar to the previous source frame, so slow color changes leave old colors behind. Regular keyframes redraw everything. At 100%, it is not noticeable and keyframes can make the file much larger.
+		if config.quality < 100 {
+			options.kmin = 9
+			options.kmax = 10
+		}
+
 		guard let encoder = WebPAnimEncoderNew(Int32(size.width), Int32(size.height), &options) else {
 			throw Error.encodingFailed("Could not create the encoder.")
 		}

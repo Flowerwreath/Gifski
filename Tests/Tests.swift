@@ -2143,6 +2143,75 @@ struct AnimatedWebPTests {
 	}
 
 	@Test
+	func `animated WebP does not leave old colors behind when colors change slowly`() throws {
+		let frameCount = 60
+		let frameRate = 20.0
+		let size = 64
+		let encoder = try WebPEncoder(quality: 0.8, loop: .never)
+
+		func red(_ frameNumber: Int) -> Int {
+			60 + frameNumber * 2
+		}
+
+		for frameNumber in 0..<frameCount {
+			let context = try #require(makeContext(size: size))
+			context.setFillColor(red: Double(red(frameNumber)) / 255, green: 80.0 / 255, blue: 120.0 / 255, alpha: 1)
+			context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+
+			// Without other movement, `libwebp` drops similar frames entirely and the error does not build up.
+			context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+			context.fill(CGRect(x: frameNumber % 16, y: 0, width: 8, height: 8))
+
+			try encoder.addFrame(
+				try #require(context.makeImage()),
+				frameNumber: frameNumber,
+				presentationTimestamp: Double(frameNumber) / frameRate
+			)
+		}
+
+		let data = try encoder.finish()
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+
+		// Similar frames can be merged, so this maps each input frame to the output frame shown at that time.
+		var visibleFrameIndices = [Int]()
+		for (index, duration) in try webPFrameDurations(data).enumerated() {
+			visibleFrameIndices += Array(repeating: index, count: Int((duration * frameRate).rounded()))
+		}
+		try #require(visibleFrameIndices.count == frameCount)
+
+		var largestDifference = 0
+		for (frameNumber, index) in visibleFrameIndices.enumerated() {
+			let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, index, nil))
+			let context = try #require(makeContext(size: size))
+			context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+			let pixels = UnsafeRawBufferPointer(start: try #require(context.data), count: context.bytesPerRow * size)
+
+			// Only the right half, as the square moves in the left half.
+			for y in 0..<size {
+				for x in (size / 2)..<size {
+					let difference = abs(Int(pixels[(y * context.bytesPerRow) + (x * 4)]) - red(frameNumber))
+					largestDifference = max(largestDifference, difference)
+				}
+			}
+		}
+
+		// The color changes by 118 in total and by at most 20 between keyframes.
+		#expect(largestDifference <= 24)
+	}
+
+	private func makeContext(size: Int) -> CGContext? {
+		CGContext(
+			data: nil,
+			width: size,
+			height: size,
+			bitsPerComponent: 8,
+			bytesPerRow: size * 4,
+			space: CGColorSpaceCreateDeviceRGB(),
+			bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+		)
+	}
+
+	@Test
 	func `animated WebP encoder fails when a frame is missing`() throws {
 		let encoder = try WebPEncoder(quality: 1, loop: .never)
 		let image = try helpers.makeHorizontalSplitCGImage()
