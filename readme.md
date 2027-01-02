@@ -1,6 +1,6 @@
 <div align="center">
 	<img src="Stuff/AppIcon-readme.png" width="200" height="200">
-	<h1>Gifski</h1>
+	<h1>Webpski</h1>
 	<p>
 		<b>Convert videos to high-quality animated WebP on your Mac</b>
 	</p>
@@ -13,9 +13,9 @@ This is a macOS app that converts videos to animated WebP with [`libwebp`](https
 
 You can also produce smaller lower quality files when needed with the “Quality” slider.
 
-Gifski supports all the video formats that macOS supports (`.mp4` or `.mov` with H264, HEVC, ProRes, etc). The [QuickTime Animation format](https://en.wikipedia.org/wiki/QuickTime_Animation) is not supported. Use [ProRes 4444 XQ](https://en.wikipedia.org/wiki/Apple_ProRes) instead. It's more efficient, more widely supported, and like QuickTime Animation, it also supports alpha channel.
+Webpski supports all the video formats that macOS supports (`.mp4` or `.mov` with H264, HEVC, ProRes, etc). The [QuickTime Animation format](https://en.wikipedia.org/wiki/QuickTime_Animation) is not supported. Use [ProRes 4444 XQ](https://en.wikipedia.org/wiki/Apple_ProRes) instead. It's more efficient, more widely supported, and like QuickTime Animation, it also supports alpha channel.
 
-Gifski has a bunch of settings like changing dimensions, speed, frame rate, quality, cropping, looping, and more.
+Webpski has a bunch of settings like changing dimensions, speed, frame rate, quality, cropping, looping, and more.
 
 ## About this fork
 
@@ -50,17 +50,17 @@ A special version for users that cannot access the App Store. It won't receive a
 
 ### Share extension
 
-Gifski includes a share extension that lets you share videos to Gifski. Just select Gifski from the Share menu of any macOS app.
+Webpski includes a share extension that lets you share videos to Webpski. Just select Webpski from the Share menu of any macOS app.
 
-> Tip: You can share a macOS screen recording with Gifski by clicking on the thumbnail that pops up once you are done recording and selecting “Share” from there.
+> Tip: You can share a macOS screen recording with Webpski by clicking on the thumbnail that pops up once you are done recording and selecting “Share” from there.
 
 ### System service
 
-Gifski includes a [system service](https://www.computerworld.com/article/2476298/os-x-a-quick-guide-to-services-on-your-mac.html) that lets you quickly convert a video to animated WebP from the **Services** menu in any app that provides a compatible video file.
+Webpski includes a [system service](https://www.computerworld.com/article/2476298/os-x-a-quick-guide-to-services-on-your-mac.html) that lets you quickly convert a video to animated WebP from the **Services** menu in any app that provides a compatible video file.
 
 ### Bounce (yo-yo) playback
 
-Gifski includes the option to create animations that bounce back and forth between forward and backward playback. This is a similar effect to the bounce effect in [iOS's Live Photo effects](https://support.apple.com/en-us/HT207310). This option doubles the number of frames so the file size will double as well.
+Webpski includes the option to create animations that bounce back and forth between forward and backward playback. This is a similar effect to the bounce effect in [iOS's Live Photo effects](https://support.apple.com/en-us/HT207310). This option doubles the number of frames so the file size will double as well.
 
 <!-- ### Batch conversion
 
@@ -113,7 +113,7 @@ Install [FFmpeg](https://www.ffmpeg.org/) (with Homebrew: `brew install ffmpeg`)
 ```
 TMPFILE="$(mktemp /tmp/XXXXXXXXXXX).mov"; \
 	ffmpeg -f image2 -framerate 30 -i image_%06d.png -c:v prores_ks -profile:v 5 "$TMPFILE" \
-	&& open -a "Gifski WebP" "$TMPFILE"
+	&& open -a Webpski "$TMPFILE"
 ```
 
 Ensure the images are named in the format `image_000001.png` and adjust the `-framerate` accordingly.
@@ -124,11 +124,11 @@ Ensure the images are named in the format `image_000001.png` and adjust the `-fr
 
 This is unfortunately not supported in the app itself, but you can do it from the Shortcuts app using the shortcut action that comes with the app.
 
-If you know how to run a terminal command, you could also run `open -na "Gifski WebP"` multiple times to open multiple instances of Gifski, where each instance can convert a separate video. You should not have the editor view open in multiple instances though, as changing the quality, for example, will change it in all the instances.
+If you know how to run a terminal command, you could also run `open -na Webpski` multiple times to open multiple instances of Webpski, where each instance can convert a separate video. You should not have the editor view open in multiple instances though, as changing the quality, for example, will change it in all the instances.
 
 #### Is it possible to convert from WebM?
 
-Gifski supports the video formats macOS supports, which does not include WebM.
+Webpski supports the video formats macOS supports, which does not include WebM.
 
 You can convert your video to MP4 first with [this app](https://apps.apple.com/app/id1518836004).
 

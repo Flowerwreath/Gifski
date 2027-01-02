@@ -150,8 +150,8 @@ final class AppState {
 
 				NSAlert.showModal(
 					for: NSApp.mainWindow,
-					title: "Welcome to Gifski 3",
-					message: "Gifski now supports cropping and preview.\n\nNote: Quick Look is no longer available after conversion. It was unreliable, and the preview window is now large enough on its own.\n\nKnown issue: Dragging from a Dock folder into the window may fail due to a macOS bug."
+					title: "Welcome to Webpski",
+					message: "Webpski now supports cropping and preview.\n\nNote: Quick Look is no longer available after conversion. It was unreliable, and the preview window is now large enough on its own.\n\nKnown issue: Dragging from a Dock folder into the window may fail due to a macOS bug."
 				)
 			}
 		}
@@ -358,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 			)
 			NSAlert.showModal(
 				for: SSApp.swiftUIMainWindow,
-				title: "Gifski can only convert a single file at a time."
+				title: "Webpski can only convert a single file at a time."
 			)
 
 			return
@@ -384,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 			let response = NSAlert.showModal(
 				for: SSApp.swiftUIMainWindow,
 				title: "Do you want to continue converting?",
-				message: "Gifski is currently converting a video. If you quit, the conversion will be cancelled.",
+				message: "Webpski is currently converting a video. If you quit, the conversion will be cancelled.",
 				buttonTitles: [
 					"Continue",
 					"Quit"

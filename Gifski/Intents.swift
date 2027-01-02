@@ -148,7 +148,7 @@ struct CropOutOfBoundsError: Error, CustomLocalizedStringResourceConvertible {
 }
 
 struct CreateCropIntent: AppIntent {
-	static let title: LocalizedStringResource = "Create Crop for Gifski"
+	static let title: LocalizedStringResource = "Create Crop for Webpski"
 
 	static let description = IntentDescription(
 		"""

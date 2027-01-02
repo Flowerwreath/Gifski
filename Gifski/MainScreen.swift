@@ -83,7 +83,7 @@ struct MainScreen: View {
 			)
 		)
 		.alert2(
-			"Welcome to Gifski!",
+			"Welcome to Webpski!",
 			message: "Known issue: Dragging from a Dock folder into the window doesn't work because of a macOS bug.",
 			isPresented: $isWelcomeScreenPresented
 		) {

@@ -61,7 +61,7 @@ enum VideoValidator {
 		{
 			throw NSError.appError(
 				"Audio files are not supported.",
-				recoverySuggestion: "Gifski converts video files but the provided file is audio-only. Please provide a file that contains video."
+				recoverySuggestion: "Webpski converts video files but the provided file is audio-only. Please provide a file that contains video."
 			)
 		}
 
@@ -76,7 +76,7 @@ enum VideoValidator {
 			throw NSError.appError("The video is DRM-protected and cannot be converted.")
 		}
 
-		let cannotReadVideoExplanation = "This could happen if the video is corrupt or the codec profile level is not supported. macOS unfortunately doesn't provide Gifski a reason for why the video could not be decoded. Try re-exporting using a different configuration or try converting the video to HEVC (MP4) with the free HandBrake app."
+		let cannotReadVideoExplanation = "This could happen if the video is corrupt or the codec profile level is not supported. macOS unfortunately doesn't provide Webpski a reason for why the video could not be decoded. Try re-exporting using a different configuration or try converting the video to HEVC (MP4) with the free HandBrake app."
 
 		let codecTitle = try await firstVideoTrack.codecTitle
 
