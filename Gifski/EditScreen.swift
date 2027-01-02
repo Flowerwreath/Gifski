@@ -34,14 +34,12 @@ struct EditScreen: View {
 
 private struct _EditScreen: View {
 	@Environment(AppState.self) private var appState
-	@Default(.outputFormat) private var outputFormat
 	@Default(.outputQuality) private var outputQuality
 	@Default(.bounceGIF) private var bounceGIF
 	@Default(.outputFPS) private var frameRate
 	@Default(.loopGIF) private var loopGIF
 	@Default(.loopDelay) private var loopDelay
 	@Default(.suppressKeyframeWarning) private var suppressKeyframeWarning
-	@Default(.suppressLargeGIFWarning) private var suppressLargeGIFWarning
 	@State private var url: URL
 	@State private var asset: AVAsset
 	@State private var modifiedAsset: AVAsset
@@ -52,7 +50,6 @@ private struct _EditScreen: View {
 	@State private var loopCount = 0
 	@State private var isKeyframeRateChecked = false
 	@State private var isReversePlaybackWarningPresented = false
-	@State private var isLargeGIFWarningPresented = false
 	@State private var resizableDimensions = Dimensions.percent(1, originalSize: .init(widthHeight: 100))
 	@State private var shouldShow = false
 	@State private var fullPreviewState = FullPreviewGenerationEvent.initialState
@@ -155,9 +152,6 @@ private struct _EditScreen: View {
 			estimatedFileSizeModel.duration = metadata.duration
 			updateBackgroundWorkOnSettingsChange()
 		}
-		.onChange(of: outputFormat) {
-			updateBackgroundWorkOnSettingsChange()
-		}
 		// TODO: Make these a single call when tuples are equatable.
 		.onChange(of: resizableDimensions) {
 			updateBackgroundWorkOnSettingsChange()
@@ -187,21 +181,10 @@ private struct _EditScreen: View {
 		}
 		.alert2(
 			"Reverse Playback Preview Limitation",
-			message: "Reverse playback may stutter when the video has a low keyframe rate. The \(outputFormat.title) will not have the same stutter.",
+			message: "Reverse playback may stutter when the video has a low keyframe rate. The WebP will not have the same stutter.",
 			isPresented: $isReversePlaybackWarningPresented
 		)
 		.dialogSuppressionToggle(isSuppressed: $suppressKeyframeWarning)
-		.alert2(
-			"Large GIF",
-			message: "The GIF format is very inefficient at high resolutions. The resulting file will be very large and slow to create. Consider reducing the dimensions.",
-			isPresented: $isLargeGIFWarningPresented
-		) {
-			Button("Convert Anyway") {
-				convert(skipLargeGIFWarning: true)
-			}
-			Button(role: .cancel) {}
-		}
-		.dialogSuppressionToggle(isSuppressed: $suppressLargeGIFWarning)
 		.opacity(shouldShow ? 1 : 0)
 		.onAppear {
 			setUp()
@@ -556,16 +539,6 @@ private struct _EditScreen: View {
 	private var bottomBar: some View {
 		HStack {
 			Spacer()
-			Picker("Format", selection: $outputFormat) {
-				ForEach(OutputFormat.allCases, id: \.self) {
-					Text($0.title)
-				}
-			}
-			.pickerStyle(.segmented)
-			.labelsHidden()
-			.fixedSize()
-			.help("Output format")
-			.disabled(isPreparingConversion)
 			Button("Convert") {
 				convert()
 			}
@@ -599,7 +572,7 @@ private struct _EditScreen: View {
 		return outputCropRect.croppedSize(forDimensions: metadata.dimensions)
 	}
 
-	private func convert(skipLargeGIFWarning: Bool = false) {
+	private func convert() {
 		guard !isPreparingConversion else {
 			return
 		}
@@ -615,19 +588,6 @@ private struct _EditScreen: View {
 				let conversion = try await prepareConversionSettings()
 
 				guard appState.isOnEditScreen else {
-					return
-				}
-
-				if
-					conversion.format == .gif,
-					!skipLargeGIFWarning,
-					!suppressLargeGIFWarning,
-					resizableDimensions.pixels.longestSide >= 1200,
-					conversion.gifDuration(assetTimeRange: modifiedAssetTimeRange) > .seconds(5)
-				{
-					isPreparingConversion = false
-					isLargeGIFWarningPresented = true
-					updateBackgroundWorkOnSettingsChange()
 					return
 				}
 
@@ -674,8 +634,7 @@ private struct _EditScreen: View {
 			loopDelay: Defaults[.loopDelay],
 			// `CGImage.cropping(to:)` is expensive for 4K frames, so keep the no-crop path as `nil`.
 			crop: outputCropRect.isReset ? nil : outputCropRect,
-			trackPreferredTransform: metadata.trackPreferredTransform,
-			format: outputFormat
+			trackPreferredTransform: metadata.trackPreferredTransform
 		)
 	}
 
@@ -1099,7 +1058,6 @@ private struct SpeedSetting: View {
 private struct FrameRateSetting: View {
 	@Default(.outputFPS) private var frameRate
 	@Default(.outputSpeed) private var speed
-	@State private var isHighFrameRateWarningPresented = false
 
 	var videoFrameRate: Double
 
@@ -1112,18 +1070,6 @@ private struct FrameRateSetting: View {
 			Text("\(frameRate.formatted())")
 				.monospacedDigit()
 				.frame(width: 38, alignment: .leading)
-		}
-		.alert2(
-			"Animated GIF Limitation",
-			message: "Exporting GIFs with a frame rate higher than 50 is not supported as browsers will throttle and play them at 10 FPS.",
-			isPresented: $isHighFrameRateWarningPresented
-		)
-		.onChange(of: frameRate) {
-			if frameRate > 50 {
-				SSApp.runOnce(identifier: "fpsWarning") {
-					isHighFrameRateWarningPresented = true
-				}
-			}
 		}
 		.onAppear {
 			frameRate = frameRate.clamped(to: intRange)
@@ -1177,11 +1123,9 @@ private struct QualitySetting: View {
 }
 
 private struct LoopSetting: View {
-	@Default(.outputFormat) private var outputFormat
 	@Default(.loopGIF) private var loop
 	@Default(.bounceGIF) private var bounce
 	@Default(.loopDelay) private var loopDelay
-	@State private var isGifLoopCountWarningPresented = false
 	@State private var isMoreOptionsPopoverPresented = false
 
 	@Binding var loopCount: Int
@@ -1224,26 +1168,10 @@ private struct LoopSetting: View {
 				Toggle("Bounce", isOn: $bounce)
 			}
 		}
-		.alert2(
-			"Animated GIF Preview Limitation",
-			message: "Due to a bug in the macOS GIF handling, the after-conversion preview may not loop as expected. The GIF will loop correctly in web browsers and other image viewing apps.",
-			isPresented: $isGifLoopCountWarningPresented
-		)
 		.onChange(of: loop) {
 			if loop {
 				loopCount = 0
-			} else if outputFormat == .gif {
-				showConversionCompletedAnimationWarningIfNeeded()
 			}
-		}
-	}
-
-	private func showConversionCompletedAnimationWarningIfNeeded() {
-		// NOTE: This function eventually will become an OS version check when Apple fixes their GIF animation implementation.
-		// So far `NSImageView` and Quick Look are affected and may be fixed in later OS versions. Depending on how Apple fixes the issue, the message may need future modifications. Safari works as expected, so it's not all of Apple's software.
-		// FB8947153: https://github.com/feedback-assistant/reports/issues/187
-		SSApp.runOnce(identifier: "gifLoopCountWarning") {
-			isGifLoopCountWarningPresented = true
 		}
 	}
 }

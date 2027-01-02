@@ -168,7 +168,7 @@ extension ExportModifiedVideoState {
 }
 
 /**
-Convert a source video using the same scale, speed, and crop as the exported `.gif`.
+Convert a source video using the same scale, speed, and crop as the exported WebP.
 
 Alpha-capable sources (for example, ProRes 4444) are exported as HEVC with alpha in a `.mov` to preserve transparency. Everything else is exported as an `.mp4`.
 - Returns: Temporary URL of the exported video.

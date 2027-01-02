@@ -18,12 +18,11 @@ final class EstimatedFileSizeModel {
 	private var estimationTask: Task<Void, Never>?
 	private var durationTask: Task<Void, Never>?
 	private var estimateRequestID = 0
-	// The formats compress very differently, so each one has its own calibration.
-	private var fileSizeEstimateCalibrations = [OutputFormat: FileSizeEstimateCalibration]()
+	private var fileSizeEstimateCalibration = FileSizeEstimateCalibration()
 	private var isCancelled = false
 
-	private func formattedCalibratedNaiveEstimate(fromNaiveBytes naiveBytes: Double, format: OutputFormat) -> String {
-		formattedFileSize(fileSizeEstimateCalibrations[format, default: .init()].calibratedBytes(fromNaiveBytes: naiveBytes))
+	private func formattedCalibratedNaiveEstimate(fromNaiveBytes naiveBytes: Double) -> String {
+		formattedFileSize(fileSizeEstimateCalibration.calibratedBytes(fromNaiveBytes: naiveBytes))
 	}
 
 	private func formattedFileSize(_ bytes: Double) -> String {
@@ -66,11 +65,11 @@ final class EstimatedFileSizeModel {
 				return
 			}
 
+			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
+
 			guard let settings = getConversionSettings?() else {
 				return
 			}
-
-			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes, format: settings.format)
 
 			do {
 				// We add 10% extra because it's better to estimate slightly too much than too little.
@@ -81,7 +80,7 @@ final class EstimatedFileSizeModel {
 					return
 				}
 
-				fileSizeEstimateCalibrations[settings.format, default: .init()].update(naiveBytes: naiveBytes, betterBytes: fileSize)
+				fileSizeEstimateCalibration.update(naiveBytes: naiveBytes, betterBytes: fileSize)
 				estimatedFileSize = formattedFileSize(fileSize)
 			} catch {
 				guard
@@ -93,7 +92,7 @@ final class EstimatedFileSizeModel {
 				}
 
 				if case .notEnoughFrames = error as? GIFGenerator.Error {
-					estimatedFileSize = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes, format: settings.format)
+					estimatedFileSize = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
 				} else {
 					self.error = error
 				}

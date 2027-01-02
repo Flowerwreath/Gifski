@@ -30,7 +30,7 @@ struct Tests {
 		quality: Double = 1,
 		dimensions: (width: Int, height: Int)? = nil,
 		frameRate: Int? = nil,
-		loop: Gifski.Loop = .never,
+		loop: WebPEncoder.Loop = .never,
 		bounce: Bool = false,
 		crop: CropRect? = nil,
 		trackPreferredTransform: CGAffineTransform? = nil
@@ -87,7 +87,7 @@ struct Tests {
 		}
 	}
 
-	private func makeHorizontalSplitTestVideo() async throws -> URL {
+	fileprivate func makeHorizontalSplitTestVideo() async throws -> URL {
 		try await makeTestVideo(frameCount: 3) { _ in
 			try makeHorizontalSplitPixelBuffer()
 		}
@@ -356,11 +356,6 @@ struct Tests {
 		let status = VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &cgImage)
 		try #require(status == noErr)
 		return try #require(cgImage)
-	}
-
-	private func gifFrameCount(_ gifData: Data) throws -> Int {
-		let imageSource = try #require(CGImageSourceCreateWithData(gifData as CFData, nil))
-		return CGImageSourceGetCount(imageSource)
 	}
 
 	fileprivate func imageDimensions(gifData: Data) throws -> CGSize {
@@ -687,191 +682,6 @@ struct Tests {
 	}
 
 	@Test
-	func gifGenerationReadsFramesFromVideoAsset() async throws {
-		let videoURL = try await makeTestVideo()
-		defer {
-			try? videoURL.deletingLastPathComponent().delete()
-		}
-
-		let data = try await GIFGenerator.run(
-			.init(
-				asset: AVURLAsset(url: videoURL),
-				sourceURL: videoURL,
-				timeRange: 0...1.5,
-				quality: 0.8,
-				dimensions: (width: 8, height: 8),
-				frameRate: 2,
-				loop: .never,
-				bounce: false,
-				crop: .init(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
-			)
-		) { _ in }
-
-		#expect(data.starts(with: Data("GIF".utf8)))
-		#expect(try imageDimensions(gifData: data) == .init(width: 8, height: 8))
-		#expect(try gifFrameCount(data) == 4)
-
-		let previousFrameRedValue = try averageRedValue(gifData: data, frameIndex: 2)
-		let endFrameRedValue = try averageRedValue(gifData: data, frameIndex: 3)
-		#expect(endFrameRedValue > previousFrameRedValue + 20)
-	}
-
-	@Test
-	func gifGenerationWithBounceProducesCorrectFrameCount() async throws {
-		let videoURL = try await makeTestVideo()
-		defer {
-			try? videoURL.deletingLastPathComponent().delete()
-		}
-
-		let data = try await GIFGenerator.run(
-			.init(
-				asset: AVURLAsset(url: videoURL),
-				sourceURL: videoURL,
-				timeRange: 0...1.5,
-				quality: 0.8,
-				dimensions: (width: 8, height: 8),
-				frameRate: 2,
-				loop: .never,
-				bounce: true
-			)
-		) { _ in }
-
-		#expect(data.starts(with: Data("GIF".utf8)))
-		// 1.5s at 2fps = 3 frames, bounce doubles minus apex = 3*2-1 = 5
-		#expect(try gifFrameCount(data) == 5)
-	}
-
-	@Test
-	func gifEstimationSucceedsWithFullAppPipeline() async throws {
-		let videoURL = try await makeTestVideo(frameCount: 60) { frameNumber in
-			let color = UInt8(frameNumber % 256)
-			return try makePixelBuffer(red: color, green: 255 - color, blue: color / 2)
-		}
-		defer {
-			try? videoURL.deletingLastPathComponent().delete()
-		}
-
-		let (validatedAsset, metadata) = try await VideoValidator.validate(videoURL)
-		let previewable = try await PreviewableComposition(asset: validatedAsset)
-
-		let generator = GIFGenerator()
-		let data = try await generator.run(
-			.init(
-				asset: previewable,
-				sourceURL: videoURL,
-				quality: 0.5,
-				dimensions: (width: 8, height: 8),
-				frameRate: 2,
-				loop: .never,
-				bounce: false,
-				trackPreferredTransform: metadata.trackPreferredTransform
-			),
-			isEstimation: true
-		) { _ in }
-
-		#expect(data.starts(with: Data("GIF".utf8)))
-		#expect(await generator.sizeMultiplierForEstimation > 1)
-	}
-
-	@Test(arguments: [4, 10, 30, 50])
-	func gifEstimationSucceedsWithRealVideoFile(fps: Int) async throws {
-		let videoURL = URL(filePath: "/Users/sindresorhus/dev/project-extras/Gifski/Fixture/60fps - short.mp4")
-		guard videoURL.exists else {
-			return
-		}
-
-		let (validatedAsset, metadata) = try await VideoValidator.validate(videoURL)
-
-		let generator = GIFGenerator()
-		let data = try await generator.run(
-			.init(
-				asset: validatedAsset,
-				sourceURL: videoURL,
-				quality: 0.5,
-				dimensions: (width: 320, height: 180),
-				frameRate: fps,
-				loop: .never,
-				bounce: false,
-				trackPreferredTransform: metadata.trackPreferredTransform
-			),
-			isEstimation: true
-		) { _ in }
-
-		#expect(data.starts(with: Data("GIF".utf8)))
-	}
-
-	@Test
-	func gifGenerationUsesSelectedCropRegion() async throws {
-		let videoURL = try await makeHorizontalSplitTestVideo()
-		defer {
-			try? videoURL.deletingLastPathComponent().delete()
-		}
-
-		let leftCropData = try await GIFGenerator.run(
-			.init(
-				asset: AVURLAsset(url: videoURL),
-				sourceURL: videoURL,
-				timeRange: 0...1,
-				quality: 0.8,
-				dimensions: (width: 8, height: 16),
-				frameRate: 2,
-				loop: .never,
-				bounce: false,
-				crop: .init(x: 0, y: 0, width: 0.5, height: 1)
-			)
-		) { _ in }
-
-		let rightCropData = try await GIFGenerator.run(
-			.init(
-				asset: AVURLAsset(url: videoURL),
-				sourceURL: videoURL,
-				timeRange: 0...1,
-				quality: 0.8,
-				dimensions: (width: 8, height: 16),
-				frameRate: 2,
-				loop: .never,
-				bounce: false,
-				crop: .init(x: 0.5, y: 0, width: 0.5, height: 1)
-			)
-		) { _ in }
-
-		#expect(try imageDimensions(gifData: leftCropData) == .init(width: 8, height: 16))
-		#expect(try imageDimensions(gifData: rightCropData) == .init(width: 8, height: 16))
-		#expect(try averageRedValue(gifData: leftCropData, frameIndex: 0) > 200)
-		#expect(try averageRedValue(gifData: rightCropData, frameIndex: 0) < 50)
-	}
-
-	@Test
-	func gifGenerationPreservesAlphaFromProRes4444Source() async throws {
-		let videoURL = try await makeTestVideo(frameCount: 3, codec: .proRes4444) { _ in
-			try makeTransparentPixelBuffer()
-		}
-		defer {
-			try? videoURL.deletingLastPathComponent().delete()
-		}
-
-		let data = try await GIFGenerator.run(
-			.init(
-				asset: AVURLAsset(url: videoURL),
-				sourceURL: videoURL,
-				timeRange: 0...1,
-				quality: 0.8,
-				dimensions: (width: 16, height: 16),
-				frameRate: 2,
-				loop: .never,
-				bounce: false
-			)
-		) { _ in }
-
-		#expect(data.starts(with: Data("GIF".utf8)))
-
-		// The transparent right half of the ProRes 4444 source (128 of the 256 pixels) must survive as transparency in the GIF. The built-in video compositor flattened it to opaque, which is the bug this guards against. The bounds bracket the expected ~128 while allowing slight quantization slack.
-		let transparentCount = try transparentPixelCount(gifData: data, frameIndex: 0)
-		#expect(transparentCount > 96)
-		#expect(transparentCount < 160)
-	}
-
-	@Test
 	func exportModifiedVideoCreatesMovieFromVideoAsset() async throws {
 		let videoURL = try await makeTestVideo()
 		defer {
@@ -952,7 +762,7 @@ struct Tests {
 		#expect(previewableComposition.videoComposition.frameDuration == .init(value: 1, timescale: 4))
 		#expect(previewableComposition.videoComposition.sourceTrackIDForFrameTiming == kCMPersistentTrackID_Invalid)
 		let previewTimestamps = try await presentationTimestamps(for: previewableVideoTrack, videoComposition: previewableComposition.videoComposition)
-		// The source frame at 1/6 second becomes a new 4 FPS GIF frame at 1/4 second. Source-timed rendering skips that preview update.
+		// The source frame at 1/6 second becomes a new 4 FPS output frame at 1/4 second. Source-timed rendering skips that preview update.
 		#expect(previewTimestamps.contains(.init(value: 1, timescale: 4)))
 	}
 
@@ -1570,11 +1380,11 @@ struct Tests {
 		}
 
 		let data = Data("Test".utf8)
-		let firstUrl = try data.writeToUniqueFile(in: directory, filename: "Sample", contentType: .gif)
-		let secondUrl = try data.writeToUniqueFile(in: directory, filename: "Sample", contentType: .gif)
+		let firstUrl = try data.writeToUniqueFile(in: directory, filename: "Sample", contentType: .webP)
+		let secondUrl = try data.writeToUniqueFile(in: directory, filename: "Sample", contentType: .webP)
 
-		#expect(firstUrl.lastPathComponent == "Sample.gif")
-		#expect(secondUrl.lastPathComponent == "Sample 2.gif")
+		#expect(firstUrl.lastPathComponent == "Sample.webp")
+		#expect(secondUrl.lastPathComponent == "Sample 2.webp")
 		#expect(firstUrl.exists)
 		#expect(secondUrl.exists)
 	}
@@ -1615,10 +1425,10 @@ struct Tests {
 	}
 
 	@Test
-	func loopDelayOffsetOnlyAppliesWhenGifLoops() {
-		let neverOffset: Double = Gifski.Loop.never.isLooping ? 0.4 : 0
-		let foreverOffset: Double = Gifski.Loop.forever.isLooping ? 0.4 : 0
-		let countOffset: Double = Gifski.Loop.count(3).isLooping ? 0.4 : 0
+	func loopDelayOffsetOnlyAppliesWhenLooping() {
+		let neverOffset: Double = WebPEncoder.Loop.never.isLooping ? 0.4 : 0
+		let foreverOffset: Double = WebPEncoder.Loop.forever.isLooping ? 0.4 : 0
+		let countOffset: Double = WebPEncoder.Loop.count(3).isLooping ? 0.4 : 0
 
 		#expect(neverOffset == 0)
 		#expect(foreverOffset == 0.4)
@@ -1627,7 +1437,7 @@ struct Tests {
 
 	@Test
 	func gifDurationUsesTimeRangeAndBounceSetting() {
-		// GIF conversion uses bounced duration, while MP4 export asks for the source direction only.
+		// WebP conversion uses bounced duration, while MP4 export asks for the source direction only.
 		let bouncing = conversion(timeRange: 1...3, bounce: true)
 
 		#expect(bouncing.gifDuration(assetTimeRange: nil) == .seconds(4))
@@ -1754,92 +1564,6 @@ struct Tests {
 			width: 1920,
 			height: 1080
 		))
-	}
-
-	@Test
-	func `deinit during encode cleanup does not crash`() async throws {
-		var gifski: Gifski? = try Gifski(
-			dimensions: (width: 1, height: 1),
-			quality: 1,
-			loop: .never,
-			fast: true
-		)
-		let gifskiReference: LockedGifskiReference
-		var wrapper: GifskiWrapper?
-		weak var weakGifski: Gifski?
-
-		do {
-			let concreteGifski = try #require(gifski)
-			gifskiReference = LockedGifskiReference(concreteGifski)
-			weakGifski = concreteGifski
-			wrapper = try #require(Mirror(reflecting: concreteGifski).descendant("wrapper", "some") as? GifskiWrapper)
-		}
-		weak let weakWrapper = wrapper
-
-		wrapper?.setWriteCallback { _, _ in
-			gifskiReference.gifski = nil
-			return 0
-		}
-
-		gifski = nil
-
-		for frameNumber in 0..<20 {
-			guard weakGifski != nil else {
-				break
-			}
-
-			try wrapper?.addFrame(
-				pixelFormat: .rgba,
-				frameNumber: frameNumber,
-				width: 1,
-				height: 1,
-				bytesPerRow: 4,
-				pixels: [UInt8(frameNumber), 0, 0, 255],
-				presentationTimestamp: Double(frameNumber) / 10
-			)
-		}
-		wrapper = nil
-
-		var didFinishCleanup = false
-
-		for _ in 0..<40 {
-			if weakGifski == nil, weakWrapper == nil {
-				didFinishCleanup = true
-				break
-			}
-
-			try await Task.sleep(for: .milliseconds(50))
-		}
-
-		#expect(didFinishCleanup)
-	}
-}
-
-private final class LockedGifskiReference: @unchecked Sendable {
-	private let lock = NSLock()
-	private var _gifski: Gifski?
-
-	init(_ gifski: Gifski) {
-		self._gifski = gifski
-	}
-
-	var gifski: Gifski? {
-		get {
-			lock.lock()
-			defer {
-				lock.unlock()
-			}
-
-			return _gifski
-		}
-		set {
-			lock.lock()
-			defer {
-				lock.unlock()
-			}
-
-			_gifski = newValue
-		}
 	}
 }
 
@@ -1995,7 +1719,7 @@ struct AnimatedWebPTests {
 		timeRange: ClosedRange<Double>? = nil,
 		dimensions: (width: Int, height: Int) = (16, 16),
 		frameRate: Int = 2,
-		loop: Gifski.Loop = .never,
+		loop: WebPEncoder.Loop = .never,
 		bounce: Bool = false,
 		loopDelay: Double = 0,
 		crop: CropRect? = nil
@@ -2011,8 +1735,7 @@ struct AnimatedWebPTests {
 				loop: loop,
 				bounce: bounce,
 				loopDelay: loopDelay,
-				crop: crop,
-				format: .webp
+				crop: crop
 			)
 		) { _ in }
 	}
@@ -2069,11 +1792,11 @@ struct AnimatedWebPTests {
 	}
 
 	@Test(arguments: [
-		(Gifski.Loop.forever, 0),
+		(WebPEncoder.Loop.forever, 0),
 		(.never, 1),
 		(.count(3), 4)
 	])
-	func `animated WebP loop count is the number of times to play`(loop: Gifski.Loop, expectedLoopCount: Int) async throws {
+	func `animated WebP loop count is the number of times to play`(loop: WebPEncoder.Loop, expectedLoopCount: Int) async throws {
 		let videoURL = try await helpers.makeTestVideo()
 		defer {
 			try? videoURL.deletingLastPathComponent().delete()
@@ -2110,12 +1833,38 @@ struct AnimatedWebPTests {
 	}
 
 	@Test
+	func `animated WebP generation uses the selected crop region`() async throws {
+		let videoURL = try await helpers.makeHorizontalSplitTestVideo()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let leftCropData = try await webPData(
+			from: videoURL,
+			timeRange: 0...1,
+			dimensions: (8, 16),
+			crop: .init(x: 0, y: 0, width: 0.5, height: 1)
+		)
+
+		let rightCropData = try await webPData(
+			from: videoURL,
+			timeRange: 0...1,
+			dimensions: (8, 16),
+			crop: .init(x: 0.5, y: 0, width: 0.5, height: 1)
+		)
+
+		#expect(try helpers.imageDimensions(gifData: leftCropData) == .init(width: 8, height: 16))
+		#expect(try helpers.imageDimensions(gifData: rightCropData) == .init(width: 8, height: 16))
+		#expect(try helpers.averageRedValue(gifData: leftCropData, frameIndex: 0) > 200)
+		#expect(try helpers.averageRedValue(gifData: rightCropData, frameIndex: 0) < 50)
+	}
+
+	@Test
 	func `single WebP frame is resized to the requested dimensions`() async throws {
 		let data = try await GIFGenerator.convertOneFrame(
 			frame: try helpers.makeHorizontalSplitCGImage(),
 			dimensions: (width: 8, height: 4),
 			quality: 0.8,
-			format: .webp,
 			fast: true
 		)
 
@@ -2407,14 +2156,67 @@ struct AnimatedWebPTests {
 			dimensions: (width: 64, height: 64),
 			frameRate: 2,
 			loop: .never,
-			bounce: false,
-			format: .webp
+			bounce: false
 		)
 
 		let size = Double(try await GIFGenerator.run(conversion) { _ in }.count)
 		let estimatedSize = try await GIFGenerator().estimatedSize(of: conversion)
 		#expect(estimatedSize > size * 0.6, "\(estimatedSize / size)")
 		#expect(estimatedSize < size * 1.5, "\(estimatedSize / size)")
+	}
+
+	@Test
+	func `animated WebP size estimation succeeds with the full app pipeline`() async throws {
+		let videoURL = try await helpers.makeTestVideo(frameCount: 60) { frameNumber in
+			let color = UInt8(frameNumber % 256)
+			return try helpers.makePixelBuffer(red: color, green: 255 - color, blue: color / 2)
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let (validatedAsset, metadata) = try await VideoValidator.validate(videoURL)
+		let previewable = try await PreviewableComposition(asset: validatedAsset)
+
+		let estimatedSize = try await GIFGenerator().estimatedSize(
+			of: .init(
+				asset: previewable,
+				sourceURL: videoURL,
+				quality: 0.5,
+				dimensions: (width: 8, height: 8),
+				frameRate: 2,
+				loop: .never,
+				bounce: false,
+				trackPreferredTransform: metadata.trackPreferredTransform
+			)
+		)
+
+		#expect(estimatedSize > 0)
+	}
+
+	@Test(arguments: [4, 10, 30, 50])
+	func `animated WebP size estimation succeeds with a real video file`(fps: Int) async throws {
+		let videoURL = URL(filePath: "/Users/sindresorhus/dev/project-extras/Gifski/Fixture/60fps - short.mp4")
+		guard videoURL.exists else {
+			return
+		}
+
+		let (validatedAsset, metadata) = try await VideoValidator.validate(videoURL)
+
+		let estimatedSize = try await GIFGenerator().estimatedSize(
+			of: .init(
+				asset: validatedAsset,
+				sourceURL: videoURL,
+				quality: 0.5,
+				dimensions: (width: 320, height: 180),
+				frameRate: fps,
+				loop: .never,
+				bounce: false,
+				trackPreferredTransform: metadata.trackPreferredTransform
+			)
+		)
+
+		#expect(estimatedSize > 0)
 	}
 
 	private func makeContext(size: Int) -> CGContext? {

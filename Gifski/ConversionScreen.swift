@@ -96,7 +96,7 @@ struct ConversionScreen: View {
 		try Task.checkCancellation()
 
 		let filename = conversion.sourceURL.filenameWithoutExtension
-		let url = try data.writeToUniqueTemporaryFile(filename: filename, contentType: conversion.format.contentType)
+		let url = try data.writeToUniqueTemporaryFile(filename: filename, contentType: .webP)
 		autoSaveToDownloadsIfNeeded(data, filename: filename)
 		try? url.setAppAsItemCreator()
 
@@ -111,7 +111,7 @@ struct ConversionScreen: View {
 		// This works around some race issue where it would sometimes end up with edit screen after conversion.
 		var path = appState.navigationPath
 		path.removeLast()
-		path.append(.completed(data, url, sourceURL: conversion.sourceURL, format: conversion.format))
+		path.append(.completed(data, url, sourceURL: conversion.sourceURL))
 		appState.navigationPath = path
 	}
 
@@ -121,7 +121,7 @@ struct ConversionScreen: View {
 		}
 
 		do {
-			_ = try data.writeToUniqueFile(in: .downloadsDirectory, filename: filename, contentType: conversion.format.contentType)
+			_ = try data.writeToUniqueFile(in: .downloadsDirectory, filename: filename, contentType: .webP)
 		} catch {
 			appState.error = error
 		}

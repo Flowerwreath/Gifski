@@ -6,8 +6,6 @@ import Synchronization
 /**
 Encodes frames to an animated WebP using `libwebp`.
 
-It mirrors the behavior of `Gifski`, so `GIFGenerator` can use either.
-
 It decides which parts of each frame to store itself instead of using `WebPAnimEncoder`. That one skips areas that are similar to the previous source frame, even when they are not similar to what is visible, so slow changes leave old colors behind until the next keyframe, and it makes unchanged translucent areas more opaque with each frame. Here, areas are compared to the source pixels behind what is visible, so the error stays within the tolerance plus the compression error of a single frame, and no keyframes are needed.
 
 What to store only depends on the source frames and not on how they were encoded, so multiple frames are encoded at the same time.
@@ -29,6 +27,25 @@ final class WebPEncoder {
 				"The WebP encoder was used after it finished."
 			case .encodingFailed(let message):
 				"Failed to create the WebP: \(message)"
+			}
+		}
+	}
+
+	enum Loop {
+		case forever
+		case never
+
+		/**
+		The number of times to repeat the animation after it has played once.
+		*/
+		case count(Int)
+
+		var isLooping: Bool {
+			switch self {
+			case .never:
+				false
+			case .forever, .count:
+				true
 			}
 		}
 	}
@@ -76,6 +93,9 @@ final class WebPEncoder {
 		let presentationTimestamp: Double
 	}
 
+	/**
+	Called each time a frame has been encoded. It may be called from any thread.
+	*/
 	var onProgress: (() -> Void)?
 
 	private let dimensions: (width: Int, height: Int)?
@@ -96,7 +116,14 @@ final class WebPEncoder {
 	private var maximumQueuedFrameCount = 1
 	private let cancellation = Cancellation()
 	private var storedFrameCount = 0
+
+	/**
+	The number of bytes the first frame takes up.
+
+	It can be much larger than the other frames, as they only store what changed.
+	*/
 	private(set) var firstFrameSize = 0
+
 	private var isFinished = false
 	private var nextFrameNumber = 0
 	private var firstTimestamp = 0.0
@@ -111,7 +138,7 @@ final class WebPEncoder {
 	init(
 		dimensions: (width: Int, height: Int)? = nil,
 		quality: Double,
-		loop: Gifski.Loop,
+		loop: Loop,
 		fast: Bool = false
 	) throws {
 		Self.prepareLibrary
@@ -194,9 +221,9 @@ final class WebPEncoder {
 	}()
 
 	/**
-	WebP stores how many times to play the animation, while GIF stores how many times to repeat it after the first time.
+	WebP stores how many times to play the animation in total, where 0 means forever.
 	*/
-	private static func loopCount(for loop: Gifski.Loop) -> Int {
+	private static func loopCount(for loop: Loop) -> Int {
 		switch loop {
 		case .forever:
 			0
@@ -207,6 +234,13 @@ final class WebPEncoder {
 		}
 	}
 
+	/**
+	Adds a frame.
+
+	Frames can be added in any order as long as the frame numbers end up being consecutive and start at 0.
+
+	- Parameter presentationTimestamp: In seconds. If the first frame has a non-zero timestamp, all frames are shifted to start at zero and the timestamp is used as the duration of the last frame.
+	*/
 	func addFrame(
 		_ image: CGImage,
 		frameNumber: Int,
@@ -255,7 +289,7 @@ final class WebPEncoder {
 
 		isFinished = true
 
-		// Same rule as `libgifski`: A non-zero first timestamp is the duration of the last frame.
+		// A non-zero first timestamp is the duration of the last frame. This is how the loop delay is passed in.
 		let lastFrameDuration = max(firstTimestamp > 0.01 ? firstTimestamp : lastFrameInterval, Self.minimumLastFrameDuration)
 		let endMilliseconds = max(milliseconds(for: lastTimestamp + lastFrameDuration), lastMilliseconds + 1)
 
@@ -653,8 +687,6 @@ final class WebPEncoder {
 		Int(((presentationTimestamp - firstTimestamp) * 1000).rounded())
 	}
 }
-
-extension WebPEncoder: AnimatedImageEncoder {}
 
 /**
 A picture that frees its pixels when it's no longer used.

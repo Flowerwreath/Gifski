@@ -132,12 +132,7 @@ actor FullPreviewStream {
 			)
 		)
 		.then(progressWeight: 0.67) {
-			switch newSettings.conversion.settings.format {
-			case .gif:
-				try await PreviewRenderer.shared.convertAnimatedGIFToTextures(gifData: $0)
-			case .webp:
-				try await PreviewRenderer.shared.convertAnimatedWebPToTextures(webPData: $0, frameRate: newSettings.frameRate)
-			}
+			try await PreviewRenderer.shared.convertAnimatedWebPToTextures(webPData: $0, frameRate: newSettings.frameRate)
 		}
 	}
 

@@ -77,27 +77,6 @@ extension PreviewRenderer {
 		return try metalDevice.convertToASTCTexture(isolated: self, astcData: astcData)
 	}
 
-	func convertAnimatedGIFToTextures(gifData: Data) -> ProgressableTask<Double, [SendableTexture?]> {
-		ProgressableTask { progressContinuation in
-			let imageSource = try CGImageSource.from(gifData)
-			let supportsCompressedTextures = self.supportsASTCCompressedTextures
-
-			var out = [SendableTexture?]()
-			out.reserveCapacity(imageSource.count)
-
-			for index in 0..<imageSource.count {
-				try Task.checkCancellation()
-				progressContinuation.yield(Double(index) / Double(imageSource.count))
-
-				let image = try imageSource.createImage(atIndex: index)
-				let newImage = supportsCompressedTextures ? try self.convertToASTCTexture(cgImage: image) : try await self.convertToTexture(cgImage: image)
-				out.append(newImage)
-			}
-
-			return out
-		}
-	}
-
 	/**
 	Returns one texture for each frame at the given frame rate.
 

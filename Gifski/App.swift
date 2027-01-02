@@ -62,11 +62,6 @@ struct AppMain: App {
 					systemImage: "chevron.left.forwardslash.chevron.right",
 					destination: "https://github.com/Flowerwreath/Gifski"
 				)
-				Link(
-					"Gifski Library",
-					systemImage: "shippingbox",
-					destination: "https://github.com/ImageOptim/gifski"
-				)
 				Divider()
 				Button("Copy Logs", systemImage: "doc.on.clipboard") {
 					appState.copyDiagnosticLogs()

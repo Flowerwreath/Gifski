@@ -152,7 +152,7 @@ struct CreateCropIntent: AppIntent {
 
 	static let description = IntentDescription(
 		"""
-		Creates a crop to pass into the “Convert Video to Animated GIF or WebP” action.
+		Creates a crop to pass into the “Convert Video to Animated WebP” action.
 		""",
 		searchKeywords: [
 			"video",
@@ -251,11 +251,11 @@ struct CreateCropIntent: AppIntent {
 }
 
 struct ConvertIntent: AppIntent, ProgressReportingIntent {
-	static let title: LocalizedStringResource = "Convert Video to Animated GIF or WebP"
+	static let title: LocalizedStringResource = "Convert Video to Animated WebP"
 
 	static let description = IntentDescription(
 		"""
-		Converts a video to a high-quality animated GIF or WebP.
+		Converts a video to a high-quality animated WebP.
 		""",
 		searchKeywords: [
 			"video",
@@ -265,7 +265,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			"mov",
 			"webp"
 		],
-		resultValueName: "Animated Image"
+		resultValueName: "Animated WebP"
 	)
 
 	@Parameter(
@@ -278,12 +278,6 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	var video: IntentFile
 
 	@Parameter(
-		description: "The format of the animated image.",
-		default: OutputFormat.gif
-	)
-	var format: OutputFormat
-
-	@Parameter(
 		default: 1,
 		controlStyle: .slider,
 		inclusiveRange: (0, 1)
@@ -291,7 +285,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	var quality: Double
 
 	@Parameter(
-		description: "By default, it's the same as the video file. Must be in the range 3...50. It will never be higher than the source video. It cannot be above 50 because browsers throttle such frame rates, playing them at 10 FPS.",
+		description: "By default, it's the same as the video file. Must be in the range 3...50. It will never be higher than the source video.",
 		inclusiveRange: (3, 50)
 	)
 	var frameRate: Int?
@@ -351,7 +345,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	static var parameterSummary: some ParameterSummary {
 		Switch(\.$dimensionsType) {
 			Case(.pixels) {
-				Summary("Convert \(\.$video) to animated \(\.$format)") {
+				Summary("Convert \(\.$video) to animated WebP") {
 					\.$quality
 					\.$frameRate
 					\.$loop
@@ -364,7 +358,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 				}
 			}
 			DefaultCase {
-				Summary("Convert \(\.$video) to animated \(\.$format)") {
+				Summary("Convert \(\.$video) to animated WebP") {
 					\.$quality
 					\.$frameRate
 					\.$loop
@@ -386,17 +380,17 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			try? videoURL.delete()
 		}
 
-		let data = try await generateAnimatedImage(videoURL: videoURL)
+		let data = try await generateWebP(videoURL: videoURL)
 
 		let file = data.toIntentFile(
-			contentType: format.contentType,
+			contentType: .webP,
 			filename: videoURL.filenameWithoutExtension
 		)
 
 		return .result(value: file)
 	}
 
-	private func generateAnimatedImage(videoURL: URL) async throws -> Data {
+	private func generateWebP(videoURL: URL) async throws -> Data {
 		let (videoAsset, metadata) = try await VideoValidator.validate(videoURL)
 		let outputSettings = try outputSettings(metadataDimensions: metadata.dimensions)
 
@@ -413,8 +407,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			return try await GIFGenerator.convertOneFrame(
 				frame: croppedFrame,
 				dimensions: outputSettings.dimensions,
-				quality: quality,
-				format: format
+				quality: quality
 			)
 		}
 
@@ -447,8 +440,7 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 			loop: loop ? .forever : .never,
 			bounce: bounce,
 			crop: outputSettings.cropRect,
-			trackPreferredTransform: try? await videoAsset.firstVideoTrack?.load(.preferredTransform),
-			format: format
+			trackPreferredTransform: try? await videoAsset.firstVideoTrack?.load(.preferredTransform)
 		)
 	}
 

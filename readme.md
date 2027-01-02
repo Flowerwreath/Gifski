@@ -2,16 +2,16 @@
 	<img src="Stuff/AppIcon-readme.png" width="200" height="200">
 	<h1>Gifski</h1>
 	<p>
-		<b>Convert videos to high-quality GIFs on your Mac</b>
+		<b>Convert videos to high-quality animated WebP on your Mac</b>
 	</p>
 	<br>
 	<br>
 	<br>
 </div>
 
-This is a macOS app for the [`gifski` encoder](https://gif.ski), which converts videos to GIF animations using [`pngquant`](https://pngquant.org)'s fancy features for efficient cross-frame palettes and temporal dithering. It produces animated GIFs that use thousands of colors per frame and up to 50 FPS (useful for showing off design work on Dribbble).
+This is a macOS app that converts videos to animated WebP with [`libwebp`](https://chromium.googlesource.com/webm/libwebp), in full color and up to 50 FPS.
 
-You can also produce smaller lower quality GIFs when needed with the “Quality” slider, thanks to [`gifsicle`](https://github.com/kohler/gifsicle).
+You can also produce smaller lower quality files when needed with the “Quality” slider.
 
 Gifski supports all the video formats that macOS supports (`.mp4` or `.mov` with H264, HEVC, ProRes, etc). The [QuickTime Animation format](https://en.wikipedia.org/wiki/QuickTime_Animation) is not supported. Use [ProRes 4444 XQ](https://en.wikipedia.org/wiki/Apple_ProRes) instead. It's more efficient, more widely supported, and like QuickTime Animation, it also supports alpha channel.
 
@@ -19,11 +19,11 @@ Gifski has a bunch of settings like changing dimensions, speed, frame rate, qual
 
 ## About this fork
 
-This fork adds animated WebP output. Choose between GIF and WebP next to the “Convert” button, or with the “Format” parameter of the Shortcuts action. WebP is encoded with [`libwebp`](https://chromium.googlesource.com/webm/libwebp).
+This is a fork of [Gifski](https://github.com/sindresorhus/Gifski) that outputs animated WebP instead of GIF. It cannot create GIFs and does not include the `gifski` encoder. Use the original app for that.
 
 It uses its own name, bundle identifier, app group, and URL scheme (see `Config.xcconfig`), so it can be installed next to the App Store version. Crash reporting is disabled. The download links below are for the original app.
 
-To build it, you need Xcode 26 or later with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`), Rust, and SwiftLint. It is ad-hoc signed by default. The share extension only works when signed with a development team.
+To build it, you need Xcode 26 or later with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`) and SwiftLint. It is ad-hoc signed by default. The share extension only works when signed with a development team.
 
 ## Download
 
@@ -56,23 +56,23 @@ Gifski includes a share extension that lets you share videos to Gifski. Just sel
 
 ### System service
 
-Gifski includes a [system service](https://www.computerworld.com/article/2476298/os-x-a-quick-guide-to-services-on-your-mac.html) that lets you quickly convert a video to GIF from the **Services** menu in any app that provides a compatible video file.
+Gifski includes a [system service](https://www.computerworld.com/article/2476298/os-x-a-quick-guide-to-services-on-your-mac.html) that lets you quickly convert a video to animated WebP from the **Services** menu in any app that provides a compatible video file.
 
-### Bounce (yo-yo) GIF playback
+### Bounce (yo-yo) playback
 
-Gifski includes the option to create GIFs that bounce back and forth between forward and backward playback. This is a similar effect to the bounce effect in [iOS's Live Photo effects](https://support.apple.com/en-us/HT207310). This option doubles the number of frames in the GIF so the file size will double as well.
+Gifski includes the option to create animations that bounce back and forth between forward and backward playback. This is a similar effect to the bounce effect in [iOS's Live Photo effects](https://support.apple.com/en-us/HT207310). This option doubles the number of frames so the file size will double as well.
 
 <!-- ### Batch conversion
 
-You can use the Shortcuts app to do batch conversions or any kind of automated GIF generation. Look for the “Convert Video to Animated GIF” action in the Shortcuts app. -->
+You can use the Shortcuts app to do batch conversions or any kind of automated WebP generation. Look for the “Convert Video to Animated WebP” action in the Shortcuts app. -->
 
 ## Tips
 
-#### Quickly copy or save the GIF
+#### Quickly copy or save the WebP
 
-After converting, press <kbd>Command+C</kbd> to copy the GIF or <kbd>Command+S</kbd> to save it.
+After converting, press <kbd>Command+C</kbd> to copy the WebP or <kbd>Command+S</kbd> to save it.
 
-#### Change GIF dimensions with the keyboard
+#### Change the dimensions with the keyboard
 
 <img src="https://user-images.githubusercontent.com/170270/59964494-b8519f00-952b-11e9-8d16-47c8bc103a61.gif" width="226" height="80" align="right">
 
@@ -87,42 +87,31 @@ In the width/height input fields in the editor view, press the arrow up/down key
 
 ## Building from source
 
-To build the app in Xcode, you need to have [Rust](https://www.rust-lang.org) installed first:
+To build the app in Xcode, you need to have SwiftLint installed first:
 
 ```sh
-curl https://sh.rustup.rs -sSf | sh
 brew install SwiftLint
 xcode-select --install
 ```
 
-## Tips
-
-## Quick Action shortcut
-
-Convert videos to GIFs directly from Finder using the built-in [Quick Action](https://support.apple.com/en-mz/guide/mac-help/mchl97ff9142/mac) shortcut. It works without opening Gifski, and you can create multiple shortcuts with different settings, such as quality, dimensions, or looping, to match your workflow.
-
-[Download shortcut](https://www.icloud.com/shortcuts/8a00497b180742139474d5470857d699)
-
-**Requires the [TestFlight version](https://testflight.apple.com/join/iCyHNNIA) of Gifski**
-
 ## FAQ
 
-#### The generated GIFs are huge!
+#### The generated files are huge!
 
-The GIF image format is very space inefficient. It works best with short video clips. Try reducing the dimensions, FPS, or quality.
+Try reducing the dimensions, FPS, or quality. Animated WebP works best with short video clips.
 
 #### Why are 60 FPS and higher not supported?
 
-Browsers throttle frame rates above 50 FPS, playing them at 10 FPS. [Read more](https://github.com/sindresorhus/Gifski/issues/161#issuecomment-552547771).
+The limit comes from the original app, as browsers throttle GIFs above 50 FPS.
 
-#### How can I convert a sequence of PNG images to a GIF?
+#### How can I convert a sequence of PNG images to an animated WebP?
 
 Install [FFmpeg](https://www.ffmpeg.org/) (with Homebrew: `brew install ffmpeg`) and then run this command:
 
 ```
 TMPFILE="$(mktemp /tmp/XXXXXXXXXXX).mov"; \
 	ffmpeg -f image2 -framerate 30 -i image_%06d.png -c:v prores_ks -profile:v 5 "$TMPFILE" \
-	&& open -a Gifski "$TMPFILE"
+	&& open -a "Gifski WebP" "$TMPFILE"
 ```
 
 Ensure the images are named in the format `image_000001.png` and adjust the `-framerate` accordingly.
@@ -133,7 +122,7 @@ Ensure the images are named in the format `image_000001.png` and adjust the `-fr
 
 This is unfortunately not supported in the app itself, but you can do it from the Shortcuts app using the shortcut action that comes with the app.
 
-If you know how to run a terminal command, you could also run `open -na Gifski` multiple times to open multiple instances of Gifski, where each instance can convert a separate video. You should not have the editor view open in multiple instances though, as changing the quality, for example, will change it in all the instances.
+If you know how to run a terminal command, you could also run `open -na "Gifski WebP"` multiple times to open multiple instances of Gifski, where each instance can convert a separate video. You should not have the editor view open in multiple instances though, as changing the quality, for example, will change it in all the instances.
 
 #### Is it possible to convert from WebM?
 
@@ -147,7 +136,7 @@ We don't plan to localize the app.
 
 #### Can you support Windows and Linux?
 
-No, but there's a [cross-platform command-line tool](https://github.com/ImageOptim/gifski) available.
+No.
 
 #### [More FAQs…](https://sindresorhus.com/apps/faq)
 
@@ -157,7 +146,7 @@ No, but there's a [cross-platform command-line tool](https://github.com/ImageOpt
 
 ## Built with
 
-- [gifski library](https://github.com/ImageOptim/gifski) - High-quality GIF encoder
+- [libwebp](https://chromium.googlesource.com/webm/libwebp) - WebP encoder
 - [Defaults](https://github.com/sindresorhus/Defaults) - Swifty and modern UserDefaults
 - [DockProgress](https://github.com/sindresorhus/DockProgress) - Show progress in your app's Dock icon
 
@@ -172,4 +161,4 @@ No, but there's a [cross-platform command-line tool](https://github.com/ImageOpt
 
 ## License
 
-MIT (the Mac app) + [gifski library license](https://github.com/ImageOptim/gifski/blob/master/LICENSE)
+MIT (the Mac app) + [libwebp license](https://chromium.googlesource.com/webm/libwebp/+/refs/heads/main/COPYING)

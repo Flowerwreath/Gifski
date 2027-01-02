@@ -4,8 +4,8 @@ import VideoToolbox
 @preconcurrency import AVFoundation
 
 actor GIFGenerator {
-	private var encoder: (any AnimatedImageEncoder)?
-	private(set) var sizeMultiplierForEstimation = 1.0
+	private var encoder: WebPEncoder?
+	private var sizeMultiplierForEstimation = 1.0
 	private var firstFrameSize = 0
 
 	/**
@@ -15,35 +15,33 @@ actor GIFGenerator {
 		/**
 		Where the sample is in the video, from 0 (start) to 1 (end).
 		*/
-		var position = 0.5
-		var frameCount = 25
+		let position: Double
+		let frameCount: Int
 	}
 
 	static func run(
 		_ conversion: Conversion,
-		isEstimation: Bool = false,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
 		let converter = Self()
 
 		return try await converter.run(
 			conversion,
-			isEstimation: isEstimation,
+			estimationSample: nil,
 			onProgress: onProgress
 		)
 	}
 
 	/**
-	Converts a single frame to image data in the given format.
+	Converts a single frame to WebP data.
 	*/
 	static func convertOneFrame(
 		frame: CGImage,
 		dimensions: (width: Int, height: Int)?,
 		quality: Double,
-		format: OutputFormat = .gif,
 		fast: Bool = false
 	) async throws -> Data {
-		let encoder = try format.makeEncoder(
+		let encoder = try WebPEncoder(
 			dimensions: dimensions,
 			quality: quality,
 			loop: .never,
@@ -59,11 +57,6 @@ actor GIFGenerator {
 	Estimates the size of the full conversion by converting a small part of it.
 	*/
 	func estimatedSize(of conversion: Conversion) async throws -> Double {
-		guard conversion.format == .webp else {
-			let data = try await run(conversion, isEstimation: true) { _ in }
-			return Double(data.count) * sizeMultiplierForEstimation
-		}
-
 		// WebP only stores what changed, so the first frame is much larger than the others, and a single sample would be far too small if the recording happens to pause there.
 		let positions = [0.2, 0.5, 0.8]
 		var size = 0.0
@@ -84,28 +77,15 @@ actor GIFGenerator {
 		print("GIFGenerator DEINIT")
 	}
 
-	// TODO: Make private.
 	/**
-	Converts a movie to an animated image in the format of the conversion.
+	Converts a movie to an animated WebP.
 	*/
-	func run(
-		_ conversion: Conversion,
-		isEstimation: Bool = false,
-		onProgress: @escaping (Double) -> Void
-	) async throws -> Data {
-		try await run(
-			conversion,
-			estimationSample: isEstimation ? .init() : nil,
-			onProgress: onProgress
-		)
-	}
-
 	private func run(
 		_ conversion: Conversion,
 		estimationSample: EstimationSample?,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
-		encoder = try conversion.format.makeEncoder(
+		encoder = try WebPEncoder(
 			dimensions: conversion.dimensions,
 			quality: conversion.quality.clamped(to: 0.1...1),
 			loop: conversion.loop
@@ -128,7 +108,7 @@ actor GIFGenerator {
 	}
 
 	/**
-	Generates animated image data for the provided conversion.
+	Generates animated WebP data for the provided conversion.
 
 	- Parameters:
 		- conversion: The source information of the conversion.
@@ -166,9 +146,8 @@ actor GIFGenerator {
 				}
 			}
 
-			// The first frame of a WebP is counted separately.
-			let separateFrameCount = conversion.format == .webp ? 1 : 0
-			sizeMultiplierForEstimation = frameTimes.count <= separateFrameCount ? 1.0 : Double(originalCount - separateFrameCount) / Double(frameTimes.count - separateFrameCount)
+			// The first frame is counted separately.
+			sizeMultiplierForEstimation = frameTimes.count <= 1 ? 1.0 : Double(originalCount - 1) / Double(frameTimes.count - 1)
 		}
 
 		let totalFrameCount = totalFrameCount(for: conversion, sourceFrameCount: frameTimes.count)
@@ -208,7 +187,7 @@ actor GIFGenerator {
 
 	// We intentionally do not use `withTaskCancellationHandler` to call `reader.cancelReading()` here because `AVAssetReader` is not thread-safe and concurrent `cancelReading()` + `copyNextSampleBuffer()` causes EXC_BAD_ACCESS crashes inside MediaToolbox. Instead, we rely on cooperative cancellation: `readFrames` checks `Task.checkCancellation()` each iteration and the `defer` block calls `cancelReading()` safely from the same thread.
 	private func addFrames(
-		to encoder: any AnimatedImageEncoder,
+		to encoder: WebPEncoder,
 		reader: AVAssetReader,
 		output: AVAssetReaderVideoCompositionOutput,
 		frameTimes: [CMTime],
@@ -236,7 +215,7 @@ actor GIFGenerator {
 
 	- Parameters:
 		- conversion: The conversion source of the reader.
-	- Returns: An `AVAssetReader`, its video output, the target frame times, and the target GIF frame rate.
+	- Returns: An `AVAssetReader`, its video output, the target frame times, and the target output frame rate.
 	*/
 	private func makeFrameReader(for conversion: Conversion) async throws -> (reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput, targetFrameTimes: [CMTime], frameRate: Double) {
 		let asset = conversion.asset
@@ -387,7 +366,7 @@ actor GIFGenerator {
 	}
 
 	private func readFrames(
-		to encoder: any AnimatedImageEncoder,
+		to encoder: WebPEncoder,
 		reader: AVAssetReader,
 		output: AVAssetReaderVideoCompositionOutput,
 		frameTimes: [CMTime],
@@ -425,7 +404,7 @@ actor GIFGenerator {
 			let sampleTime = sampleBuffer.outputPresentationTimeStamp
 
 			if sampleTime > frameTimes[frameNumber] {
-				// `AVAssetReader` emits composed frames, while `frameTimes` are the GIF output times. Use the previous decoded sample for every target time before the current output frame.
+				// `AVAssetReader` emits composed frames, while `frameTimes` are the output times. Use the previous decoded sample for every target time before the current output frame.
 				let image = try cgImage(from: previousSampleBuffer)
 
 				while
@@ -452,7 +431,7 @@ actor GIFGenerator {
 		if frameNumber < frameTimes.count {
 			try throwIfReaderFailedOrWasCancelled(reader)
 
-			// The requested GIF can include the exact end time, which may be after the last decoded sample. Reuse the final source frame for any remaining target times.
+			// The requested output can include the exact end time, which may be after the last decoded sample. Reuse the final source frame for any remaining target times.
 			let image = try cgImage(from: previousSampleBuffer)
 
 			while frameNumber < frameTimes.count {
@@ -510,7 +489,7 @@ actor GIFGenerator {
 	}
 
 	private func addFrame(
-		to encoder: any AnimatedImageEncoder,
+		to encoder: WebPEncoder,
 		image: CGImage,
 		frameNumber: Int,
 		presentationTimestamp: Double,
@@ -554,7 +533,7 @@ actor GIFGenerator {
 		*/
 		let reverseFrameNumber = totalFrameCount - frameNumber - 1
 
-		// Prevent duplicate frame with the same frame number causing an unwanted frame at the end of the GIF.
+		// Prevent duplicate frame with the same frame number causing an unwanted frame at the end.
 		guard frameNumber != reverseFrameNumber else {
 			return
 		}
@@ -592,7 +571,7 @@ actor GIFGenerator {
 extension GIFGenerator {
 	/**
 	- Parameter frameRate: Clamped to `Constants.allowedFrameRate` (3...50). Uses the frame rate of `input` if not specified.
-	- Parameter loopGif: Whether output should loop infinitely or not.
+	- Parameter loop: Whether output should loop infinitely or not.
 	- Parameter bounce: Whether output should bounce or not.
 	*/
 	struct Conversion: ReflectiveHashable { // TODO
@@ -602,12 +581,11 @@ extension GIFGenerator {
 		var quality = 1.0
 		var dimensions: (width: Int, height: Int)?
 		var frameRate: Int?
-		var loop: Gifski.Loop
+		var loop: WebPEncoder.Loop
 		var bounce: Bool
 		var loopDelay = 0.0
 		var crop: CropRect?
 		var trackPreferredTransform: CGAffineTransform?
-		var format = OutputFormat.gif
 	}
 }
 
@@ -860,7 +838,7 @@ extension GIFGenerator.Conversion {
 	}
 
 	/**
-	- Returns: The time range used to export the modified video (i.e. not the `.gif` export).
+	- Returns: The time range used to export the modified video (i.e. not the WebP export).
 	*/
 	var exportModifiedVideoTimeRange: CMTimeRange {
 		get async throws {
@@ -906,7 +884,7 @@ extension GIFGenerator {
 			case .unreadableFile:
 				"The selected file is no longer readable."
 			case .notEnoughFrames(let frameCount):
-				"An animated GIF requires a minimum of 2 frames. Your video contains \(frameCount) frame\(frameCount == 1 ? "" : "s")."
+				"An animated WebP requires a minimum of 2 frames. Your video contains \(frameCount) frame\(frameCount == 1 ? "" : "s")."
 			case .missingPixelBuffer:
 				"The video frame did not contain a pixel buffer."
 			case .couldNotCreateImageFromFrame:

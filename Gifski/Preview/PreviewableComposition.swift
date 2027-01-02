@@ -46,7 +46,7 @@ final class PreviewableComposition: AVMutableComposition {
 			layerInstructions: [AVVideoCompositionLayerInstruction(configuration: layerConfig)],
 			timeRange: instructionTimeRange
 		)
-		// The GIF preview can change between source frames, so it needs fixed-cadence redraws rather than source frame timing.
+		// The preview can change between source frames, so it needs fixed-cadence redraws rather than source frame timing.
 		let configuration = AVVideoComposition.Configuration(
 			customVideoCompositorClass: PreviewVideoCompositor.self,
 			frameDuration: frameDuration,

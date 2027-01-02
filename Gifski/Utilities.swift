@@ -4637,34 +4637,6 @@ extension View {
 }
 
 
-struct ImageView: NSViewRepresentable {
-	typealias NSViewType = NSImageView
-
-	let image: NSImage
-
-	func makeNSView(context: Context) -> NSViewType {
-		let nsView = NSImageView()
-		nsView.wantsLayer = true
-		nsView.translatesAutoresizingMaskIntoConstraints = false
-		nsView.setContentHuggingPriority(.defaultHigh, for: .vertical)
-		nsView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-		return nsView
-	}
-
-	func updateNSView(_ nsView: NSViewType, context: Context) {
-		nsView.image = image
-	}
-
-	func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
-		guard let size = proposal.toCGSize else {
-			return nil
-		}
-
-		return image.size.aspectFitInside(size)
-	}
-}
-
-
 /**
 Plays animated image data in any format that ImageIO can animate, including WebP.
 */

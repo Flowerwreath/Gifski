@@ -18,8 +18,8 @@ struct MainScreen: View {
 							.id(url)
 					case .conversion(let conversion):
 						ConversionScreen(conversion: conversion)
-					case .completed(let data, let url, let sourceURL, let format):
-						CompletedScreen(data: data, url: url, sourceURL: sourceURL, format: format)
+					case .completed(let data, let url, let sourceURL):
+						CompletedScreen(data: data, url: url, sourceURL: sourceURL)
 					}
 				}
 		}
@@ -35,7 +35,7 @@ struct MainScreen: View {
 			}
 		}
 		.fileDialogCustomizationID("import")
-		.fileDialogMessage("Choose a MP4 or MOV video to convert to an animated GIF or WebP")
+		.fileDialogMessage("Choose a MP4 or MOV video to convert to an animated WebP")
 		.fileDialogDefaultDirectory(.downloadsDirectory)
 //		.backgroundWithMaterial(.underWindowBackground, blendingMode: .behindWindow)
 		.alert(error: $appState.error)
@@ -84,12 +84,7 @@ struct MainScreen: View {
 		)
 		.alert2(
 			"Welcome to Gifski!",
-			message:
-				"""
-				Keep in mind that the GIF image format is very space inefficient. Only convert short video clips unless you want huge files.
-
-				Known issue: Dragging from a Dock folder into the window doesn't work because of a macOS bug.
-				""",
+			message: "Known issue: Dragging from a Dock folder into the window doesn't work because of a macOS bug.",
 			isPresented: $isWelcomeScreenPresented
 		) {
 			Button("Get Started") {}

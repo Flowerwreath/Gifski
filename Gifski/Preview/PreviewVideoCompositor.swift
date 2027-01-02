@@ -3,7 +3,7 @@ import AVFoundation
 import CoreImage
 
 /**
-A video compositor to composite the preview over the original video. This is called by the `AVPlayer` on redraws. What it draws depends on the state: if we are generating or don't have a full preview, we will generate a GIF of the current frame on the fly. If we have a full preview then it will just composite the full preview with the frame in most cases.
+A video compositor to composite the preview over the original video. This is called by the `AVPlayer` on redraws. What it draws depends on the state: if we are generating or don't have a full preview, we will generate a WebP of the current frame on the fly. If we have a full preview then it will just composite the full preview with the frame in most cases.
 */
 final class PreviewVideoCompositor: NSObject, AVVideoCompositing {
 	enum Error: Swift.Error {

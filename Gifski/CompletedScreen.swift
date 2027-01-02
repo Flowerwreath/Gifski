@@ -12,16 +12,16 @@ struct CompletedScreen: View {
 	let data: Data
 	let url: URL
 	let sourceURL: URL
-	let format: OutputFormat
 
 	var body: some View {
 		VStack {
-			image
+			// `NSImageView` only shows the first frame of an animated WebP. (macOS 27.3)
+			AnimatedImageView(data: data)
 				.clipShape(.rect(cornerRadius: 8))
 				.shadow(radius: 8)
 				// TODO: This is probably fixed in macOS 15. Test.
 				// TODO: `.draggable()` does not correctly add a file to the drag pasteboard. (macOS 14.0)
-//				.draggable(ExportableAnimatedImage(url: url, format: format))
+//				.draggable(ExportableWebP(url: url))
 				.onDrag { .init(object: url as NSURL) }
 				.popover(isPresented: $isDragTipPresented) {
 					Text("Go ahead and drag the thumbnail to an app like Finder or Safari")
@@ -42,8 +42,8 @@ struct CompletedScreen: View {
 		.scenePadding()
 		.fileExporter(
 			isPresented: $isFileExporterPresented,
-			item: ExportableAnimatedImage(url: url, format: format),
-			contentTypes: [format.contentType],
+			item: ExportableWebP(url: url),
+			contentTypes: [.webP],
 			defaultFilename: url.filename
 		) {
 			do {
@@ -54,10 +54,10 @@ struct CompletedScreen: View {
 			}
 		}
 		.fileDialogDefaultDirectory(saveDialogDirectory)
-		.fileDialogMessage("Choose where to save the \(format.title)")
+		.fileDialogMessage("Choose where to save the WebP")
 		.fileDialogConfirmationLabel("Save")
 		.alert2(
-			"The \(format.title) was copied to the clipboard.",
+			"The WebP was copied to the clipboard.",
 			message: "However…",
 			isPresented: $isCopyWarning1Presented
 		) {
@@ -67,7 +67,7 @@ struct CompletedScreen: View {
 		}
 		.alert2(
 			"Please read!",
-			message: "Many apps like Chrome and Slack do not properly handle copied animated \(format.title) files and will paste them as non-animated PNG.\n\nInstead, drag and drop the \(format.title) into such apps.",
+			message: "Many apps like Chrome and Slack do not properly handle copied animated WebP files and will paste them as non-animated PNG.\n\nInstead, drag and drop the WebP into such apps.",
 			isPresented: $isCopyWarning2Presented
 		)
 		.toolbar {
@@ -93,17 +93,6 @@ struct CompletedScreen: View {
 			NSApp.requestUserAttention(.informationalRequest)
 			showNotificationIfNeeded()
 			showDragTipIfNeeded()
-		}
-	}
-
-	@ViewBuilder
-	private var image: some View {
-		switch format {
-		case .gif:
-			ImageView(image: NSImage(data: data) ?? NSImage())
-		case .webp:
-			// `NSImageView` only shows the first frame of an animated WebP. (macOS 27.3)
-			AnimatedImageView(data: data)
 		}
 	}
 

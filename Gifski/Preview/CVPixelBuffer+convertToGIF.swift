@@ -35,7 +35,6 @@ extension CVPixelBuffer {
 			frame: croppedImage,
 			dimensions: settings.conversion.dimensions,
 			quality: max(0.1, settings.conversion.settings.quality),
-			format: settings.conversion.settings.format,
 			fast: true
 		)
 	}

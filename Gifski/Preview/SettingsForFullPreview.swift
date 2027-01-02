@@ -98,9 +98,8 @@ struct SettingsForFullPreview: Equatable, Sendable {
 			let dimensions: (width: Int, height: Int)?
 			let crop: CropRect?
 			let trackPreferredTransform: CGAffineTransform?
-			let format: OutputFormat
 
-			var loop: Gifski.Loop {
+			var loop: WebPEncoder.Loop {
 				.never
 			}
 
@@ -117,8 +116,7 @@ struct SettingsForFullPreview: Equatable, Sendable {
 				quality: conversion.quality,
 				dimensions: conversion.dimensions,
 				crop: conversion.crop,
-				trackPreferredTransform: conversion.trackPreferredTransform,
-				format: conversion.format
+				trackPreferredTransform: conversion.trackPreferredTransform
 			)
 		}
 
@@ -136,8 +134,7 @@ struct SettingsForFullPreview: Equatable, Sendable {
 				loop: settings.loop,
 				bounce: settings.bounce,
 				crop: settings.crop,
-				trackPreferredTransform: settings.trackPreferredTransform,
-				format: settings.format
+				trackPreferredTransform: settings.trackPreferredTransform
 			)
 		}
 	}
