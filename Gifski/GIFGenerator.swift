@@ -1,11 +1,23 @@
 import Foundation
-import CoreImage
+import CoreImage.CIFilterBuiltins
 import VideoToolbox
 @preconcurrency import AVFoundation
 
 actor GIFGenerator {
 	private var encoder: (any AnimatedImageEncoder)?
 	private(set) var sizeMultiplierForEstimation = 1.0
+	private var firstFrameSize = 0
+
+	/**
+	Consecutive frames to convert when estimating the size.
+	*/
+	private struct EstimationSample {
+		/**
+		Where the sample is in the video, from 0 (start) to 1 (end).
+		*/
+		var position = 0.5
+		var frameCount = 25
+	}
 
 	static func run(
 		_ conversion: Conversion,
@@ -43,6 +55,31 @@ actor GIFGenerator {
 		return try encoder.finish()
 	}
 
+	/**
+	Estimates the size of the full conversion by converting a small part of it.
+	*/
+	func estimatedSize(of conversion: Conversion) async throws -> Double {
+		guard conversion.format == .webp else {
+			let data = try await run(conversion, isEstimation: true) { _ in }
+			return Double(data.count) * sizeMultiplierForEstimation
+		}
+
+		// WebP only stores what changed, so the first frame is much larger than the others, and a single sample would be far too small if the recording happens to pause there.
+		let positions = [0.2, 0.5, 0.8]
+		var size = 0.0
+
+		for position in positions {
+			let data = try await run(
+				conversion,
+				estimationSample: .init(position: position, frameCount: 9)
+			) { _ in }
+
+			size += Double(firstFrameSize) + (Double(data.count - firstFrameSize) * sizeMultiplierForEstimation)
+		}
+
+		return size / Double(positions.count)
+	}
+
 	deinit {
 		print("GIFGenerator DEINIT")
 	}
@@ -54,6 +91,18 @@ actor GIFGenerator {
 	func run(
 		_ conversion: Conversion,
 		isEstimation: Bool = false,
+		onProgress: @escaping (Double) -> Void
+	) async throws -> Data {
+		try await run(
+			conversion,
+			estimationSample: isEstimation ? .init() : nil,
+			onProgress: onProgress
+		)
+	}
+
+	private func run(
+		_ conversion: Conversion,
+		estimationSample: EstimationSample?,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
 		encoder = try conversion.format.makeEncoder(
@@ -69,7 +118,7 @@ actor GIFGenerator {
 
 		let result = try await generateData(
 			for: conversion,
-			isEstimation: isEstimation,
+			estimationSample: estimationSample,
 			onProgress: onProgress
 		)
 
@@ -83,25 +132,25 @@ actor GIFGenerator {
 
 	- Parameters:
 		- conversion: The source information of the conversion.
-		- isEstimation: Whether the frame is part of a size estimation job.
+		- estimationSample: The frames to convert if it's for a size estimation.
 		- onProgress: Closure called when conversion progress advances.
 	*/
 	private func generateData(
 		for conversion: Conversion,
-		isEstimation: Bool,
+		estimationSample: EstimationSample?,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
 		let (reader, output, targetFrameTimes, frameRate) = try await makeFrameReader(for: conversion)
 		var frameTimes = targetFrameTimes
 
 		// TODO: The whole estimation thing should be split out into a separate method and the things that are shared should also be split out.
-		if isEstimation {
+		if let estimationSample {
 			let originalCount = frameTimes.count
 
-			if originalCount > 25 {
-				// Take 25 consecutive middle frames. AVAssetReader reads sequentially, so we cannot sample from spread-out positions like the old AVAssetImageGenerator path. Consecutive sampling can skew estimates for videos with non-uniform motion, but it is accurate enough in practice.
-				let sampleCount = 25
-				let startIndex = (originalCount - sampleCount) / 2
+			if originalCount > estimationSample.frameCount {
+				// Take consecutive frames. AVAssetReader reads sequentially, so we cannot sample from spread-out positions like the old AVAssetImageGenerator path. Consecutive sampling can skew estimates for videos with non-uniform motion, but it is accurate enough in practice.
+				let sampleCount = estimationSample.frameCount
+				let startIndex = Int(Double(originalCount - sampleCount) * estimationSample.position)
 				frameTimes = Array(frameTimes[startIndex..<(startIndex + sampleCount)])
 
 				if
@@ -117,7 +166,9 @@ actor GIFGenerator {
 				}
 			}
 
-			sizeMultiplierForEstimation = frameTimes.isEmpty ? 1.0 : Double(originalCount) / Double(frameTimes.count)
+			// The first frame of a WebP is counted separately.
+			let separateFrameCount = conversion.format == .webp ? 1 : 0
+			sizeMultiplierForEstimation = frameTimes.count <= separateFrameCount ? 1.0 : Double(originalCount - separateFrameCount) / Double(frameTimes.count - separateFrameCount)
 		}
 
 		let totalFrameCount = totalFrameCount(for: conversion, sourceFrameCount: frameTimes.count)
@@ -150,7 +201,9 @@ actor GIFGenerator {
 			loopDelayOffset: loopDelayOffset
 		)
 
-		return try encoder.finish()
+		let data = try encoder.finish()
+		firstFrameSize = encoder.firstFrameSize
+		return data
 	}
 
 	// We intentionally do not use `withTaskCancellationHandler` to call `reader.cancelReading()` here because `AVAssetReader` is not thread-safe and concurrent `cancelReading()` + `copyNextSampleBuffer()` causes EXC_BAD_ACCESS crashes inside MediaToolbox. Instead, we rely on cooperative cancellation: `readFrames` checks `Task.checkCancellation()` each iteration and the `defer` block calls `cancelReading()` safely from the same thread.
@@ -919,6 +972,7 @@ private final class AlphaPreservingCompositor: NSObject, AVVideoCompositing {
 
 	enum Error: Swift.Error {
 		case missingSourceFrame
+		case couldNotScale
 	}
 
 	// swiftlint:disable:next discouraged_optional_collection
@@ -926,7 +980,14 @@ private final class AlphaPreservingCompositor: NSObject, AVVideoCompositing {
 
 	let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = CVPixelBuffer.bgra32Attributes
 
-	private let context = CIContext()
+	// Scaling in the default linear color space makes small dark text on a light background look washed out. The extended range keeps wide-gamut colors.
+	private let context: CIContext = {
+		guard let colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) else {
+			return CIContext()
+		}
+
+		return CIContext(options: [.workingColorSpace: colorSpace])
+	}()
 
 	func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
@@ -948,7 +1009,16 @@ private final class AlphaPreservingCompositor: NSObject, AVVideoCompositing {
 		// Rotations can leave the extent off-origin, so move it back to (0, 0) before cropping.
 		image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
 
-		let cropRect = instruction.crop.unnormalize(forDimensions: image.extent.size)
+		let exactCropRect = instruction.crop.unnormalize(forDimensions: image.extent.size)
+		// A crop that starts or ends between pixels would make the edges translucent.
+		let minX = exactCropRect.minX.rounded().clamped(to: 0...max(0, image.extent.width - 1))
+		let minY = exactCropRect.minY.rounded().clamped(to: 0...max(0, image.extent.height - 1))
+		let cropRect = CGRect(
+			x: minX,
+			y: minY,
+			width: max(1, exactCropRect.maxX.rounded() - minX),
+			height: max(1, exactCropRect.maxY.rounded() - minY)
+		)
 		// Core Image uses a bottom-left origin, so flip the crop rect's Y within the image height.
 		let flippedCropRect = CGRect(
 			x: cropRect.minX,
@@ -961,10 +1031,26 @@ private final class AlphaPreservingCompositor: NSObject, AVVideoCompositing {
 			.transformed(by: CGAffineTransform(translationX: -flippedCropRect.minX, y: -flippedCropRect.minY))
 
 		// Scale the cropped region to the output size so downstream work matches the final dimensions instead of the full source resolution.
-		image = image.transformed(by: CGAffineTransform(
-			scaleX: instruction.outputSize.width / cropRect.width,
-			y: instruction.outputSize.height / cropRect.height
-		))
+		let scaleX = instruction.outputSize.width / cropRect.width
+		let scaleY = instruction.outputSize.height / cropRect.height
+
+		if scaleX < 1 || scaleY < 1 {
+			// A plain transform blurs small text when scaling down.
+			let filter = CIFilter.lanczosScaleTransform()
+			// The filter also reads pixels outside the image, which are transparent, so the edges would become translucent without this.
+			filter.inputImage = image.clampedToExtent()
+			filter.scale = Float(scaleY)
+			filter.aspectRatio = Float(scaleX / scaleY)
+
+			guard let scaledImage = filter.outputImage else {
+				request.finish(with: Error.couldNotScale)
+				return
+			}
+
+			image = scaledImage.cropped(to: CGRect(origin: .zero, size: instruction.outputSize))
+		} else {
+			image = image.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+		}
 
 		context.render(image, to: outputBuffer)
 		request.finish(withComposedVideoFrame: outputBuffer)

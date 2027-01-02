@@ -50,6 +50,13 @@ protocol AnimatedImageEncoder: AnyObject {
 	var onProgress: (() -> Void)? { get set }
 
 	/**
+	The number of bytes the first frame takes up, or 0 if it's not known.
+
+	It can be much larger than the other frames, as they only store what changed.
+	*/
+	var firstFrameSize: Int { get }
+
+	/**
 	Adds a frame.
 
 	Frames can be added in any order as long as the frame numbers end up being consecutive and start at 0.
@@ -65,7 +72,9 @@ protocol AnimatedImageEncoder: AnyObject {
 	func finish() throws -> Data
 }
 
-extension Gifski: AnimatedImageEncoder {}
+extension Gifski: AnimatedImageEncoder {
+	var firstFrameSize: Int { 0 }
+}
 
 extension OutputFormat {
 	func makeEncoder(

@@ -73,12 +73,8 @@ final class EstimatedFileSizeModel {
 			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes, format: settings.format)
 
 			do {
-				let data = try await gifski.run(settings, isEstimation: true) { _ in }
-
-				try Task.checkCancellation()
-
 				// We add 10% extra because it's better to estimate slightly too much than too little.
-				let fileSize = await (Double(data.count) * gifski.sizeMultiplierForEstimation) * 1.1
+				let fileSize = try await gifski.estimatedSize(of: settings) * 1.1
 
 				try Task.checkCancellation()
 				guard estimateRequestID == self.estimateRequestID else {

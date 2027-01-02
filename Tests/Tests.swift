@@ -95,6 +95,7 @@ struct Tests {
 
 	fileprivate func makeTestVideo(
 		frameCount: Int,
+		size: Int = 16,
 		codec: AVVideoCodecType = .h264,
 		presentationTimeForFrame: (Int) -> CMTime = { .init(value: CMTimeValue($0), timescale: 2) },
 		pixelBufferForFrame: (Int) throws -> CVPixelBuffer
@@ -106,8 +107,8 @@ struct Tests {
 			mediaType: .video,
 			outputSettings: [
 				AVVideoCodecKey: codec,
-				AVVideoWidthKey: 16,
-				AVVideoHeightKey: 16
+				AVVideoWidthKey: size,
+				AVVideoHeightKey: size
 			]
 		)
 		input.expectsMediaDataInRealTime = false
@@ -116,8 +117,8 @@ struct Tests {
 			assetWriterInput: input,
 			sourcePixelBufferAttributes: [
 				kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-				kCVPixelBufferWidthKey as String: 16,
-				kCVPixelBufferHeightKey as String: 16
+				kCVPixelBufferWidthKey as String: size,
+				kCVPixelBufferHeightKey as String: size
 			]
 		)
 
@@ -231,12 +232,12 @@ struct Tests {
 		}
 	}
 
-	fileprivate func makePixelBuffer(pixelColor: (_ x: Int, _ totalWidth: Int) -> (red: UInt8, green: UInt8, blue: UInt8)) throws -> CVPixelBuffer {
+	fileprivate func makePixelBuffer(size: Int = 16, pixelColor: (_ x: Int, _ totalWidth: Int) -> (red: UInt8, green: UInt8, blue: UInt8)) throws -> CVPixelBuffer {
 		var newPixelBuffer: CVPixelBuffer?
 		let status = CVPixelBufferCreate(
 			nil,
-			16,
-			16,
+			size,
+			size,
 			kCVPixelFormatType_32BGRA,
 			nil,
 			&newPixelBuffer
@@ -1996,7 +1997,8 @@ struct AnimatedWebPTests {
 		frameRate: Int = 2,
 		loop: Gifski.Loop = .never,
 		bounce: Bool = false,
-		loopDelay: Double = 0
+		loopDelay: Double = 0,
+		crop: CropRect? = nil
 	) async throws -> Data {
 		try await GIFGenerator.run(
 			.init(
@@ -2009,6 +2011,7 @@ struct AnimatedWebPTests {
 				loop: loop,
 				bounce: bounce,
 				loopDelay: loopDelay,
+				crop: crop,
 				format: .webp
 			)
 		) { _ in }
@@ -2195,8 +2198,223 @@ struct AnimatedWebPTests {
 			}
 		}
 
-		// The color changes by 118 in total and by at most 20 between keyframes.
-		#expect(largestDifference <= 24)
+		// The color changes by 118 in total. Each frame may only be off by the tolerance at this quality (6) and the compression itself, no matter how many frames came before it.
+		#expect(largestDifference <= 10)
+	}
+
+	private func webPData(frameCount: Int, size: Int, draw: (_ context: CGContext, _ frameNumber: Int) -> Void) throws -> Data {
+		let encoder = try WebPEncoder(quality: 0.8, loop: .never)
+
+		for frameNumber in 0..<frameCount {
+			let context = try #require(makeContext(size: size))
+			draw(context, frameNumber)
+
+			try encoder.addFrame(
+				try #require(context.makeImage()),
+				frameNumber: frameNumber,
+				presentationTimestamp: Double(frameNumber) / 20
+			)
+		}
+
+		return try encoder.finish()
+	}
+
+	@Test
+	func `animated WebP does not make translucent areas more opaque over time`() throws {
+		let size = 64
+		let data = try webPData(frameCount: 8, size: size) { context, frameNumber in
+			context.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+			context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+
+			// Two opaque corners change, so the unchanged translucent area is in the middle of the changed area.
+			context.setFillColor(gray: frameNumber.isMultiple(of: 2) ? 0 : 1, alpha: 1)
+			context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+			context.fill(CGRect(x: size - 8, y: size - 8, width: 8, height: 8))
+		}
+
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		#expect(CGImageSourceGetCount(imageSource) == 8)
+
+		let lastFrame = try #require(CGImageSourceCreateImageAtIndex(imageSource, 7, nil))
+		let context = try #require(makeContext(size: size))
+		context.draw(lastFrame, in: CGRect(x: 0, y: 0, width: size, height: size))
+		let pixels = UnsafeRawBufferPointer(start: try #require(context.data), count: context.bytesPerRow * size)
+		let alpha = Int(pixels[(size / 2 * context.bytesPerRow) + (size / 2 * 4) + 3])
+		#expect(abs(alpha - 128) <= 2)
+	}
+
+	@Test
+	func `animated WebP does not store unchanged areas again`() throws {
+		let size = 512
+		let backgroundContext = try #require(makeContext(size: size))
+
+		for y in stride(from: 0, to: size, by: 4) {
+			for x in stride(from: 0, to: size, by: 4) {
+				backgroundContext.setFillColor(gray: Double(((x * x * 31) + (y * y * 17) + (x * y * 7)) % 251) / 251, alpha: 1)
+				backgroundContext.fill(CGRect(x: x, y: y, width: 4, height: 4))
+			}
+		}
+
+		let background = try #require(backgroundContext.makeImage())
+
+		func draw(_ context: CGContext, frameNumber: Int) {
+			context.draw(background, in: CGRect(x: 0, y: 0, width: size, height: size))
+			context.setFillColor(gray: 1, alpha: 1)
+			context.fill(CGRect(x: frameNumber % 16, y: 0, width: 8, height: 8))
+		}
+
+		let short = try webPData(frameCount: 2, size: size, draw: draw)
+		let long = try webPData(frameCount: 60, size: size, draw: draw)
+		#expect(long.count < short.count * 2)
+	}
+
+	@Test
+	func `animated WebP keeps the colors of thin lines`() throws {
+		let size = 64
+		let data = try webPData(frameCount: 1, size: size) { context, _ in
+			context.setFillColor(gray: 0.1, alpha: 1)
+			context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+			context.setFillColor(red: 1, green: 0.3, blue: 0.3, alpha: 1)
+
+			for x in stride(from: 1, to: size, by: 5) {
+				context.fill(CGRect(x: x, y: 0, width: 1, height: size))
+			}
+		}
+
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+		let context = try #require(makeContext(size: size))
+		context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+		let pixels = UnsafeRawBufferPointer(start: try #require(context.data), count: context.bytesPerRow * size)
+
+		var saturations = [Int]()
+		for y in 0..<size {
+			for x in stride(from: 1, to: size, by: 5) {
+				let offset = (y * context.bytesPerRow) + (x * 4)
+				saturations.append(Int(pixels[offset]) - Int(pixels[offset + 1]))
+			}
+		}
+
+		// The difference between red and green is 178 in the source. The colors are stored at half the resolution, so it cannot be fully preserved.
+		let averageSaturation = saturations.reduce(0, +) / saturations.count
+		#expect(averageSaturation > 120, "\(averageSaturation)")
+	}
+
+	@Test
+	func `scaling down keeps thin dark lines dark and the edges opaque`() async throws {
+		let sourceSize = 320
+		let size = 124
+		let lineSpacing = 16
+
+		let videoURL = try await helpers.makeTestVideo(frameCount: 3, size: sourceSize, codec: .proRes4444) { _ in
+			try helpers.makePixelBuffer(size: sourceSize) { x, _ in
+				x % lineSpacing < 2 ? (0, 0, 0) : (255, 255, 255)
+			}
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(from: videoURL, timeRange: 0...1, dimensions: (size, size))
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+		#expect(try helpers.transparentPixelCount(in: image) == 0)
+
+		let context = try #require(makeContext(size: size))
+		context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+		let pixels = UnsafeRawBufferPointer(start: try #require(context.data), count: context.bytesPerRow * size)
+
+		func value(x: Int, y: Int) -> Int {
+			Int(pixels[(y * context.bytesPerRow) + (x * 4)])
+		}
+
+		// The line at the left edge is skipped, as it has no pixels on one side.
+		let darkestValues = (1..<(sourceSize / lineSpacing)).map { line in
+			let center = Int((Double((line * lineSpacing) + 1) * Double(size) / Double(sourceSize)).rounded(.down))
+			return ((center - 1)...(center + 1)).map { value(x: $0, y: size / 2) }.min() ?? 255
+		}
+
+		let averageDarkestValue = darkestValues.reduce(0, +) / darkestValues.count
+		#expect(averageDarkestValue < 110, "\(averageDarkestValue)")
+		#expect((0..<size).allSatisfy { value(x: size - 1, y: $0) > 245 })
+	}
+
+	@Test
+	func `animated WebP cannot be empty`() throws {
+		let encoder = try WebPEncoder(dimensions: (0, 0), quality: 0.8, loop: .never)
+		let image = try #require(makeContext(size: 8)?.makeImage())
+
+		#expect(throws: WebPEncoder.Error.self) {
+			try encoder.addFrame(image, frameNumber: 0, presentationTimestamp: 0)
+		}
+	}
+
+	@Test(arguments: [
+		CropRect(x: 0.111, y: 0.133, width: 0.777, height: 0.733),
+		// Less than a pixel at the right edge.
+		CropRect(x: 127.7 / 128, y: 0, width: 0.3 / 128, height: 1)
+	])
+	func `scaling down a crop that starts between pixels keeps the edges opaque`(crop: CropRect) async throws {
+		let videoURL = try await helpers.makeTestVideo(frameCount: 3, size: 128, codec: .proRes4444) { _ in
+			try helpers.makePixelBuffer(size: 128) { _, _ in (255, 255, 255) }
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await webPData(
+			from: videoURL,
+			timeRange: 0...1,
+			dimensions: (63, 61),
+			crop: crop
+		)
+
+		let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+		let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+		let pixels = try image.pixels(as: .rgba, premultiplyAlpha: false)
+		let lowestAlpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }.min()
+		#expect(lowestAlpha == 255)
+	}
+
+	@Test(arguments: [
+		// Nothing moves, so there is only one large frame.
+		0..<0,
+		// It pauses in the middle, which must not look like nothing ever moves.
+		0..<35,
+		0..<100
+	])
+	func `animated WebP size estimation is close to the actual size`(movingFrames: Range<Int>) async throws {
+		let frameCount = 100
+		// ProRes, as the noise of H.264 would make the still frames differ.
+		let videoURL = try await helpers.makeTestVideo(frameCount: frameCount, size: 64, codec: .proRes4444) { frameNumber in
+			// The first and last frames move.
+			let isMoving = movingFrames.contains(min(frameNumber, frameCount - 1 - frameNumber)) || movingFrames.contains(frameNumber)
+			let offset = isMoving ? frameNumber * 3 : 0
+
+			return try helpers.makePixelBuffer(size: 64) { x, _ in
+				let value = UInt8((((x + offset) / 4) * 73) % 251)
+				return (value, 255 - value, 90)
+			}
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let conversion = GIFGenerator.Conversion(
+			asset: AVURLAsset(url: videoURL),
+			sourceURL: videoURL,
+			quality: 0.8,
+			dimensions: (width: 64, height: 64),
+			frameRate: 2,
+			loop: .never,
+			bounce: false,
+			format: .webp
+		)
+
+		let size = Double(try await GIFGenerator.run(conversion) { _ in }.count)
+		let estimatedSize = try await GIFGenerator().estimatedSize(of: conversion)
+		#expect(estimatedSize > size * 0.6, "\(estimatedSize / size)")
+		#expect(estimatedSize < size * 1.5, "\(estimatedSize / size)")
 	}
 
 	private func makeContext(size: Int) -> CGContext? {
