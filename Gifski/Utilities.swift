@@ -680,11 +680,34 @@ extension AVAssetTrack {
 	}
 
 	/**
-	Returns the frame rate of the track if it's a video.
+	Returns the average frame rate of the track if it's a video.
 	*/
 	var frameRate: Double? {
 		get async throws {
 			Double(try await load(.nominalFrameRate))
+		}
+	}
+
+	/**
+	Returns the highest frame rate of the track if it's a video.
+
+	Screen recordings only contain a frame when something on the screen changes, so their average frame rate is much lower than the frame rate while something moves.
+	*/
+	var highestFrameRate: Double? {
+		get async throws {
+			guard let averageFrameRate = try await frameRate else {
+				return nil
+			}
+
+			let minimumFrameDuration = try await load(.minFrameDuration)
+			guard minimumFrameDuration.isPositive else {
+				return averageFrameRate
+			}
+
+			let highestFrameRate = 1 / minimumFrameDuration.seconds
+
+			// The duration of a frame also varies a little in constant-frame-rate video, as timestamps are rounded to the timescale.
+			return highestFrameRate > averageFrameRate * 1.1 ? highestFrameRate : averageFrameRate
 		}
 	}
 
@@ -1213,11 +1236,20 @@ extension AVAsset {
 	}
 
 	/**
-	Returns the frame rate of the first video track if any.
+	Returns the average frame rate of the first video track if any.
 	*/
 	var frameRate: Double? {
 		get async throws {
 			try await firstVideoTrack?.frameRate
+		}
+	}
+
+	/**
+	Returns the highest frame rate of the first video track if any.
+	*/
+	var highestFrameRate: Double? {
+		get async throws {
+			try await firstVideoTrack?.highestFrameRate
 		}
 	}
 
@@ -1352,7 +1384,12 @@ extension AVAsset {
 	struct VideoMetadata: Hashable {
 		let dimensions: CGSize
 		let duration: Duration
+
+		/**
+		The highest frame rate of the video, not the average.
+		*/
 		let frameRate: Double
+
 		let fileSize: Int
 		var hasAudio: Bool
 		let trackPreferredTransform: CGAffineTransform?
@@ -1361,7 +1398,7 @@ extension AVAsset {
 	var videoMetadata: VideoMetadata? {
 		get async throws {
 			async let dimensionsResult = dimensions
-			async let frameRateResult = frameRate
+			async let frameRateResult = highestFrameRate
 			async let fileSizeResult = fileSize
 			async let durationResult = load(.duration)
 			async let trackPreferredTransformResult = trackPreferredTransform

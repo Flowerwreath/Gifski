@@ -249,11 +249,13 @@ actor GIFGenerator {
 		// Parallelize independent loads.
 		async let isReadableCheck = asset.load(.isReadable)
 		async let frameRateCheck = asset.frameRate
+		async let highestFrameRateCheck = asset.highestFrameRate
 		async let firstVideoTrackCheck = asset.firstVideoTrack
 
 		guard
 			try await isReadableCheck,
 			let assetFrameRate = try await frameRateCheck,
+			let highestAssetFrameRate = try await highestFrameRateCheck,
 			let firstVideoTrack = try await firstVideoTrackCheck
 		else {
 			// This can happen if the user selects a file, and then the file becomes
@@ -276,7 +278,7 @@ actor GIFGenerator {
 //		)
 
 		// Explicit frame rate is authoritative because speed-adjusted compositions can legitimately need more frames per second than the source track's nominal FPS.
-		let frameRate = (conversion.frameRate.map { assetFrameRate.outputFrameRate(forWholeFrameRate: $0) } ?? assetFrameRate).clamped(to: 0.1...Constants.allowedFrameRate.upperBound)
+		let frameRate = (conversion.frameRate.map { assetFrameRate.outputFrameRate(forWholeFrameRate: $0) } ?? highestAssetFrameRate).clamped(to: 0.1...Constants.allowedFrameRate.upperBound)
 
 		print("Video FPS:", frameRate)
 

@@ -1869,6 +1869,74 @@ struct AnimatedWebPTests {
 		#expect(wrongDurations.isEmpty)
 	}
 
+	/**
+	Screen recordings only contain a frame when something on the screen changes.
+	*/
+	private func makeTestVideoWithPause() async throws -> URL {
+		try await helpers.makeTestVideo(
+			frameCount: 60,
+			codec: .proRes4444,
+			mediaTimeScale: 600,
+			// 60 FPS with a pause of one second in the middle, so the average is 30 FPS.
+			presentationTimeForFrame: { .init(value: CMTimeValue($0 * 10 + ($0 < 30 ? 0 : 600)), timescale: 600) }
+		) { frameNumber in
+			let color: UInt8 = frameNumber.isMultiple(of: 2) ? 40 : 200
+			return try helpers.makePixelBuffer(red: color, green: color, blue: color)
+		}
+	}
+
+	@Test
+	func `frame rate of video with a pause is the one while it moves`() async throws {
+		let videoURL = try await makeTestVideoWithPause()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let (_, metadata) = try await VideoValidator.validate(videoURL)
+		#expect(metadata.frameRate == 60)
+	}
+
+	@Test
+	func `frame rate ignores timestamps that are rounded to milliseconds`() async throws {
+		let videoURL = try await helpers.makeTestVideo(
+			frameCount: 96,
+			mediaTimeScale: 1000,
+			presentationTimeForFrame: VideoTiming(frameRate: 48, timescale: 1000).presentationTime
+		) { _ in
+			try helpers.makePixelBuffer(red: 0, green: 0, blue: 0)
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let (_, metadata) = try await VideoValidator.validate(videoURL)
+		#expect(metadata.frameRate.rounded() == 48)
+	}
+
+	@Test(arguments: [nil, 60])
+	func `animated WebP of video with a pause keeps every frame`(frameRate: Int?) async throws {
+		let videoURL = try await makeTestVideoWithPause()
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let data = try await GIFGenerator.run(
+			.init(
+				asset: AVURLAsset(url: videoURL),
+				sourceURL: videoURL,
+				quality: 0.8,
+				dimensions: (width: 16, height: 16),
+				frameRate: frameRate,
+				loop: .never,
+				bounce: false
+			)
+		) { _ in }
+
+		let durations = try webPFrameDurations(data)
+		#expect(durations.count == 60)
+		#expect(durations.filter { $0 > 1 }.count == 1)
+	}
+
 	@Test
 	func `animated WebP bounce plays the frames forward and then backward`() async throws {
 		let videoURL = try await helpers.makeTestVideo()

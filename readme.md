@@ -104,7 +104,7 @@ Try reducing the dimensions, FPS, or quality. Animated WebP works best with shor
 
 Browsers slow down an animation to 10 FPS if its frames are 10 milliseconds or shorter, which rules out, for example, 120 FPS.
 
-The highest frame rate you can choose is the one of the video. 59.94 FPS video is converted at exactly 59.94 FPS.
+The highest frame rate you can choose is the one of the video. 59.94 FPS video is converted at exactly 59.94 FPS. Screen recordings only contain a frame when something changes, so the frame rate while something moves counts, not the average.
 
 #### How can I convert a sequence of PNG images to an animated WebP?
 
