@@ -3,7 +3,8 @@ import CoreTransferable
 import AVFoundation
 
 enum Constants {
-	static let allowedFrameRate = 3.0...50.0
+	// Browsers slow down an animation to 10 FPS if its frames are 10 milliseconds or shorter, so the frame rate of, for example, a 120 FPS video cannot be kept.
+	static let allowedFrameRate = 3.0...60.0
 	static let loopCountRange = 0...100
 }
 

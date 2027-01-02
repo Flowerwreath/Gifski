@@ -262,10 +262,12 @@ actor GIFGenerator {
 		}
 
 		// Use the first video track range because the total asset duration can be longer than the video track. Reading past the video track can fail or stall (#119).
-		let (timeRange, timescale) = try await firstVideoTrack.load(.timeRange, .naturalTimeScale)
-		guard let videoTrackRange = timeRange.range else {
+		guard let videoTrackRange = try await firstVideoTrack.load(.timeRange).range else {
 			throw Error.unreadableFile
 		}
+
+		// The timescale of the video can be too low for the output frame rate. For example, 30 FPS video can have a timescale of 30, which cannot represent 60 FPS after doubling its speed.
+		let timescale = CMTimeScale.video * 1000
 //
 //		record(
 //			jobKey: jobKey,
@@ -274,7 +276,7 @@ actor GIFGenerator {
 //		)
 
 		// Explicit frame rate is authoritative because speed-adjusted compositions can legitimately need more frames per second than the source track's nominal FPS.
-		let frameRate = (conversion.frameRate.map(Double.init) ?? assetFrameRate).clamped(to: 0.1...Constants.allowedFrameRate.upperBound)
+		let frameRate = (conversion.frameRate.map { assetFrameRate.outputFrameRate(forWholeFrameRate: $0) } ?? assetFrameRate).clamped(to: 0.1...Constants.allowedFrameRate.upperBound)
 
 		print("Video FPS:", frameRate)
 
@@ -335,7 +337,9 @@ actor GIFGenerator {
 		let output = try await makeFrameReaderOutput(
 			conversion: conversion,
 			videoTrack: firstVideoTrack,
-			frameDuration: frameDuration
+			frameDuration: frameDuration,
+			// Every frame of the video is needed when it does not have more of them than the output. Rendering at multiples of the frame duration would miss the ones with a timestamp that is rounded up, like half of the frames of 59.94 FPS video with a timescale of 90 000.
+			preservesSourceFrameTiming: frameRate >= assetFrameRate * 0.99
 		)
 
 		guard reader.canAdd(output) else {
@@ -350,7 +354,8 @@ actor GIFGenerator {
 	private func makeFrameReaderOutput(
 		conversion: Conversion,
 		videoTrack: AVAssetTrack,
-		frameDuration: CMTime
+		frameDuration: CMTime,
+		preservesSourceFrameTiming: Bool
 	) async throws -> AVAssetReaderVideoCompositionOutput {
 		let output = AVAssetReaderVideoCompositionOutput(
 			videoTracks: [videoTrack],
@@ -359,7 +364,8 @@ actor GIFGenerator {
 		output.alwaysCopiesSampleData = false
 		output.videoComposition = try await conversion.alphaPreservingVideoComposition(
 			for: videoTrack,
-			frameDuration: frameDuration
+			frameDuration: frameDuration,
+			preservesSourceFrameTiming: preservesSourceFrameTiming
 		)
 
 		return output
@@ -401,7 +407,8 @@ actor GIFGenerator {
 			}
 
 			// `outputPresentationTimeStamp` is in the composed output timeline, which is what `frameTimes` uses after trimming, speed changes, and video composition transforms.
-			let sampleTime = sampleBuffer.outputPresentationTimeStamp
+			// Timestamps are rounded to the timescale of the video, which is usually 1/600 second or finer. Without the tolerance, a sample that is late by less than that would be skipped and the previous one repeated.
+			let sampleTime = sampleBuffer.outputPresentationTimeStamp - CMTime(value: 2, timescale: 1000)
 
 			if sampleTime > frameTimes[frameNumber] {
 				// `AVAssetReader` emits composed frames, while `frameTimes` are the output times. Use the previous decoded sample for every target time before the current output frame.
@@ -570,7 +577,7 @@ actor GIFGenerator {
 
 extension GIFGenerator {
 	/**
-	- Parameter frameRate: Clamped to `Constants.allowedFrameRate` (3...50). Uses the frame rate of `input` if not specified.
+	- Parameter frameRate: Clamped to `Constants.allowedFrameRate` (3...60). Uses the frame rate of `input` if not specified.
 	- Parameter loop: Whether output should loop infinitely or not.
 	- Parameter bounce: Whether output should bounce or not.
 	*/

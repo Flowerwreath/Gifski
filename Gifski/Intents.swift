@@ -285,8 +285,8 @@ struct ConvertIntent: AppIntent, ProgressReportingIntent {
 	var quality: Double
 
 	@Parameter(
-		description: "By default, it's the same as the video file. Must be in the range 3...50. It will never be higher than the source video.",
-		inclusiveRange: (3, 50)
+		description: "By default, it's the same as the video file. Must be in the range 3...60. It will never be higher than the source video.",
+		inclusiveRange: (3, 60)
 	)
 	var frameRate: Int?
 

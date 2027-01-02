@@ -1067,7 +1067,7 @@ private struct FrameRateSetting: View {
 				value: $frameRate.intToDouble,
 				in: range
 			)
-			Text("\(frameRate.formatted())")
+			Text("\((videoFrameRate * speed).outputFrameRate(forWholeFrameRate: frameRate).formatted(.number.precision(.fractionLength(0...2))))")
 				.monospacedDigit()
 				.frame(width: 38, alignment: .leading)
 		}
@@ -1105,6 +1105,18 @@ extension Double {
 			Int(Constants.allowedFrameRate.lowerBound.rounded()),
 			Int((self * speed).rounded().clamped(to: Constants.allowedFrameRate))
 		)
+	}
+
+	/**
+	The exact output frame rate when the user chose `wholeFrameRate` for a video with this frame rate.
+
+	NTSC video is slightly slower than its whole-number frame rate, like `59.94` instead of `60`. Converting it at the whole number would repeat a frame now and then, so the frame rate of the video is kept instead.
+	*/
+	func outputFrameRate(forWholeFrameRate wholeFrameRate: Int) -> Double {
+		let frameRate = Double(wholeFrameRate)
+		let ntscFrameRate = frameRate * 1000 / 1001
+		let difference = abs(self - ntscFrameRate)
+		return difference < 0.01 && difference < abs(self - frameRate) ? ntscFrameRate : frameRate
 	}
 }
 

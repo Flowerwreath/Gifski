@@ -9,7 +9,7 @@
 	<br>
 </div>
 
-This is a macOS app that converts videos to animated WebP with [`libwebp`](https://chromium.googlesource.com/webm/libwebp), in full color and up to 50 FPS.
+This is a macOS app that converts videos to animated WebP with [`libwebp`](https://chromium.googlesource.com/webm/libwebp), in full color and up to 60 FPS.
 
 You can also produce smaller lower quality files when needed with the “Quality” slider.
 
@@ -100,9 +100,11 @@ xcode-select --install
 
 Try reducing the dimensions, FPS, or quality. Animated WebP works best with short video clips.
 
-#### Why are 60 FPS and higher not supported?
+#### Why are frame rates above 60 FPS not supported?
 
-The limit comes from the original app, as browsers throttle GIFs above 50 FPS.
+Browsers slow down an animation to 10 FPS if its frames are 10 milliseconds or shorter, which rules out, for example, 120 FPS.
+
+The highest frame rate you can choose is the one of the video. 59.94 FPS video is converted at exactly 59.94 FPS.
 
 #### How can I convert a sequence of PNG images to an animated WebP?
 

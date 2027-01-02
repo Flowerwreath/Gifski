@@ -97,6 +97,7 @@ struct Tests {
 		frameCount: Int,
 		size: Int = 16,
 		codec: AVVideoCodecType = .h264,
+		mediaTimeScale: CMTimeScale? = nil,
 		presentationTimeForFrame: (Int) -> CMTime = { .init(value: CMTimeValue($0), timescale: 2) },
 		pixelBufferForFrame: (Int) throws -> CVPixelBuffer
 	) async throws -> URL {
@@ -112,6 +113,10 @@ struct Tests {
 			]
 		)
 		input.expectsMediaDataInRealTime = false
+
+		if let mediaTimeScale {
+			input.mediaTimeScale = mediaTimeScale
+		}
 
 		let adaptor = AVAssetWriterInputPixelBufferAdaptor(
 			assetWriterInput: input,
@@ -856,10 +861,25 @@ struct Tests {
 	@Test
 	func effectiveFrameRateRangeUsesSpeedAdjustedVideoFrameRate() {
 		#expect(29.97.effectiveFrameRateRange(speed: 1) == 3...30)
-		#expect(29.97.effectiveFrameRateRange(speed: 2) == 3...50)
+		#expect(29.97.effectiveFrameRateRange(speed: 2) == 3...60)
 		#expect(29.97.effectiveFrameRateRange(speed: 0.5) == 3...15)
-		#expect(120.0.effectiveFrameRateRange(speed: 1) == 3...50)
+		#expect(59.94.effectiveFrameRateRange(speed: 1) == 3...60)
+		#expect(120.0.effectiveFrameRateRange(speed: 1) == 3...60)
 		#expect(2.0.effectiveFrameRateRange(speed: 1) == 3...3)
+	}
+
+	@Test(arguments: [
+		(59.94, 60, 60_000.0 / 1001),
+		(29.97, 30, 30_000.0 / 1001),
+		(23.976, 24, 24_000.0 / 1001),
+		(60, 60, 60),
+		(10, 10, 10),
+		(4, 4, 4),
+		(59.94, 30, 30),
+		(120, 60, 60)
+	])
+	func `output frame rate keeps the exact rate of NTSC video`(videoFrameRate: Double, wholeFrameRate: Int, expectedFrameRate: Double) {
+		#expect(videoFrameRate.outputFrameRate(forWholeFrameRate: wholeFrameRate) == expectedFrameRate)
 	}
 
 	@Test
@@ -1771,6 +1791,82 @@ struct AnimatedWebPTests {
 
 		let redValues = try (0..<4).map { try helpers.averageRedValue(gifData: data, frameIndex: $0) }
 		#expect(zip(redValues, redValues.dropFirst()).allSatisfy { $1 > $0 + 20 })
+	}
+
+	struct VideoTiming {
+		static let ntsc60 = 60_000.0 / 1001
+
+		let frameRate: Double
+		let timescale: CMTimeScale
+		var speed = 1.0
+		var start = 0.0
+
+		static let all: [Self] = [
+			// 600 is the timescale of most Apple devices.
+			.init(frameRate: 60, timescale: 600),
+			.init(frameRate: 60, timescale: 600, start: 0.5037),
+			.init(frameRate: 30, timescale: 600),
+			.init(frameRate: 24, timescale: 600),
+			.init(frameRate: ntsc60, timescale: 60_000),
+			.init(frameRate: ntsc60, timescale: 60_000, start: 0.5037),
+			// A frame is not a whole number in these timescales.
+			.init(frameRate: ntsc60, timescale: 90_000),
+			.init(frameRate: ntsc60, timescale: 600),
+			.init(frameRate: 60, timescale: 1000, start: 0.5037),
+			// 60 FPS cannot be represented in this timescale.
+			.init(frameRate: 30, timescale: 30, speed: 2)
+		]
+
+		func presentationTime(forFrame frameNumber: Int) -> CMTime {
+			let value = Double(frameNumber) * Double(timescale) / frameRate
+			return .init(value: CMTimeValue(value.rounded()), timescale: timescale)
+		}
+	}
+
+	/**
+	Every video frame differs from the previous one, so a repeated or skipped frame shows up as a stored frame that is longer than the others or as a missing one.
+	*/
+	@Test(arguments: VideoTiming.all)
+	func `animated WebP at the frame rate of the video keeps every frame`(timing: VideoTiming) async throws {
+		let videoURL = try await helpers.makeTestVideo(
+			frameCount: 300,
+			// H.264 may repeat a frame to save space.
+			codec: .proRes4444,
+			mediaTimeScale: timing.timescale,
+			presentationTimeForFrame: timing.presentationTime
+		) { frameNumber in
+			let color: UInt8 = frameNumber.isMultiple(of: 2) ? 40 : 200
+			return try helpers.makePixelBuffer(red: color, green: color, blue: color)
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let videoAsset = AVURLAsset(url: videoURL)
+		let videoTrack = try #require(try await videoAsset.firstVideoTrack)
+		let asset = try #require(try await videoTrack.extractToNewAssetAndChangeSpeed(to: timing.speed))
+		let duration = try await asset.load(.duration).seconds
+		let frameRate = timing.frameRate * timing.speed
+
+		let data = try await GIFGenerator.run(
+			.init(
+				asset: asset,
+				sourceURL: videoURL,
+				timeRange: timing.start...duration,
+				quality: 0.8,
+				dimensions: (width: 16, height: 16),
+				frameRate: Int(frameRate.rounded()),
+				loop: .never,
+				bounce: false
+			)
+		) { _ in }
+
+		// The last frame is shown at the exact end of the video, so the one before it can be longer.
+		let durations = try webPFrameDurations(data).dropLast(2)
+		let expectedFrameCount = (duration - timing.start) * frameRate
+		let wrongDurations = durations.enumerated().filter { abs($0.element - 1 / frameRate) >= 0.0011 }
+		#expect(abs(Double(durations.count + 2) - expectedFrameCount) <= 1)
+		#expect(wrongDurations.isEmpty)
 	}
 
 	@Test
