@@ -5,19 +5,6 @@ import VideoToolbox
 
 actor GIFGenerator {
 	private var encoder: WebPEncoder?
-	private var sizeMultiplierForEstimation = 1.0
-	private var firstFrameSize = 0
-
-	/**
-	Consecutive frames to convert when estimating the size.
-	*/
-	private struct EstimationSample {
-		/**
-		Where the sample is in the video, from 0 (start) to 1 (end).
-		*/
-		let position: Double
-		let frameCount: Int
-	}
 
 	static func run(
 		_ conversion: Conversion,
@@ -27,7 +14,6 @@ actor GIFGenerator {
 
 		return try await converter.run(
 			conversion,
-			estimationSample: nil,
 			onProgress: onProgress
 		)
 	}
@@ -55,22 +41,109 @@ actor GIFGenerator {
 
 	/**
 	Estimates the size of the full conversion by converting a small part of it.
+
+	WebP only stores what changed, and most of a screen recording stands still, so a few short moments can make up most of the size. To neither miss nor overrate them, this measures single frames that are evenly spread over the whole video.
+
+	- Parameter onRoughEstimate: Called with a less accurate estimate if it takes longer to get a good one.
 	*/
-	func estimatedSize(of conversion: Conversion) async throws -> Double {
-		// WebP only stores what changed, so the first frame is much larger than the others, and a single sample would be far too small if the recording happens to pause there.
-		let positions = [0.2, 0.5, 0.8]
-		var size = 0.0
+	func estimatedSize(
+		of conversion: Conversion,
+		onRoughEstimate: @MainActor (Double) -> Void = { _ in }
+	) async throws -> Double {
+		let maximumSampleCount = 256
 
-		for position in positions {
-			let data = try await run(
-				conversion,
-				estimationSample: .init(position: position, frameCount: 9)
-			) { _ in }
+		let frameCount = try await makeFrameReader(for: conversion).targetFrameTimes.count
+		let firstFrameSize = Double(try await sizesOfFrames(at: [0], in: conversion).reduce(0, +))
 
-			size += Double(firstFrameSize) + (Double(data.count - firstFrameSize) * sizeMultiplierForEstimation)
+		// The first frame is stored whole, so it's counted separately.
+		let changeCount = frameCount - 1
+		let sampleCount = min(changeCount, maximumSampleCount)
+		let samples = (0..<sampleCount).map { 1 + ((2 * $0 + 1) * changeCount / (2 * sampleCount)) }
+
+		func estimate(from sizes: [Double]) -> (size: Double, isAccurate: Bool) {
+			guard !sizes.isEmpty else {
+				return (firstFrameSize, false)
+			}
+
+			let count = Double(sizes.count)
+			let averageSize = sizes.reduce(0, +) / count
+			let standardError = (sizes.map { pow($0 - averageSize, 2) }.reduce(0, +)).squareRoot() / count
+
+			return (
+				firstFrameSize + (averageSize * Double(changeCount) * (conversion.bounce ? 2 : 1)),
+				// If nothing changed so far, it might just have missed it.
+				isAccurate: count >= 24 && averageSize > 0 && standardError < averageSize * 0.06
+			)
 		}
 
-		return size / Double(positions.count)
+		// A quarter of the frames is enough when about the same amount changes all the time.
+		var sizes = try await sizesOfFrames(at: samples.indices.filter { $0 % 4 == 2 }.map { samples[$0] }, in: conversion).map(Double.init)
+		let roughEstimate = estimate(from: sizes)
+
+		guard !roughEstimate.isAccurate else {
+			return roughEstimate.size
+		}
+
+		if !sizes.isEmpty {
+			await onRoughEstimate(roughEstimate.size)
+		}
+
+		sizes += try await sizesOfFrames(at: samples.indices.filter { $0 % 4 != 2 }.map { samples[$0] }, in: conversion).map(Double.init)
+
+		return estimate(from: sizes).size
+	}
+
+	/**
+	- Parameter indices: The frames to measure, in ascending order.
+	- Returns: How many bytes each frame takes up in the animation. It's zero if the frame looks the same as the previous one.
+	*/
+	private func sizesOfFrames(at indices: [Int], in conversion: Conversion) async throws -> [Int] {
+		// Small differences are only stored once they add up to something visible, so a single previous frame would not be enough.
+		let previousFrameCount = 4
+
+		// Starting at another position takes about as long as reading this many seconds.
+		let maximumGap = 0.5
+
+		let measurer = WebPEncoder.FrameMeasurer(
+			dimensions: conversion.dimensions,
+			quality: conversion.quality.clamped(to: 0.1...1)
+		)
+
+		var remainingIndices = indices[...]
+
+		while let firstIndex = remainingIndices.first {
+			// Only one reader at a time. Many of them at the same time fail, as there is a limit to how many videos can be decoded at once.
+			let (reader, output, allFrameTimes, frameRate) = try await makeFrameReader(for: conversion)
+
+			var lastIndex = firstIndex
+			for index in remainingIndices {
+				guard Double(index - lastIndex) <= maximumGap * frameRate else {
+					break
+				}
+
+				lastIndex = index
+			}
+
+			let startIndex = max(0, firstIndex - previousFrameCount)
+			let frameTimes = Array(allFrameTimes[startIndex...lastIndex])
+			let endTime = allFrameTimes[lastIndex] + CMTime(seconds: 1 / frameRate, preferredTimescale: allFrameTimes[lastIndex].timescale)
+			reader.timeRange = CMTimeRange(start: frameTimes[0], end: min(endTime, reader.timeRange.end))
+
+			var images = [CGImage]()
+
+			try readFrames(reader: reader, output: output, frameTimes: frameTimes) { image, offset in
+				images = images.suffix(previousFrameCount) + [image]
+
+				guard startIndex + offset == remainingIndices.first else {
+					return
+				}
+
+				remainingIndices.removeFirst()
+				try measurer.measureLastFrame(of: images)
+			}
+		}
+
+		return try measurer.finish()
 	}
 
 	deinit {
@@ -82,7 +155,6 @@ actor GIFGenerator {
 	*/
 	private func run(
 		_ conversion: Conversion,
-		estimationSample: EstimationSample?,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
 		encoder = try WebPEncoder(
@@ -98,7 +170,6 @@ actor GIFGenerator {
 
 		let result = try await generateData(
 			for: conversion,
-			estimationSample: estimationSample,
 			onProgress: onProgress
 		)
 
@@ -112,44 +183,13 @@ actor GIFGenerator {
 
 	- Parameters:
 		- conversion: The source information of the conversion.
-		- estimationSample: The frames to convert if it's for a size estimation.
 		- onProgress: Closure called when conversion progress advances.
 	*/
 	private func generateData(
 		for conversion: Conversion,
-		estimationSample: EstimationSample?,
 		onProgress: @escaping (Double) -> Void
 	) async throws -> Data {
-		let (reader, output, targetFrameTimes, frameRate) = try await makeFrameReader(for: conversion)
-		var frameTimes = targetFrameTimes
-
-		// TODO: The whole estimation thing should be split out into a separate method and the things that are shared should also be split out.
-		if let estimationSample {
-			let originalCount = frameTimes.count
-
-			if originalCount > estimationSample.frameCount {
-				// Take consecutive frames. AVAssetReader reads sequentially, so we cannot sample from spread-out positions like the old AVAssetImageGenerator path. Consecutive sampling can skew estimates for videos with non-uniform motion, but it is accurate enough in practice.
-				let sampleCount = estimationSample.frameCount
-				let startIndex = Int(Double(originalCount - sampleCount) * estimationSample.position)
-				frameTimes = Array(frameTimes[startIndex..<(startIndex + sampleCount)])
-
-				if
-					let firstFrameTime = frameTimes.first,
-					let lastFrameTime = frameTimes.last,
-					lastFrameTime > firstFrameTime
-				{
-					let endTime = CMTimeAdd(
-						lastFrameTime,
-						CMTime(seconds: 1 / frameRate, preferredTimescale: lastFrameTime.timescale)
-					)
-					reader.timeRange = CMTimeRange(start: firstFrameTime, end: min(endTime, reader.timeRange.end))
-				}
-			}
-
-			// The first frame is counted separately.
-			sizeMultiplierForEstimation = frameTimes.count <= 1 ? 1.0 : Double(originalCount - 1) / Double(frameTimes.count - 1)
-		}
-
+		let (reader, output, frameTimes, frameRate) = try await makeFrameReader(for: conversion)
 		let totalFrameCount = totalFrameCount(for: conversion, sourceFrameCount: frameTimes.count)
 
 		var completedFrameCount = 0
@@ -180,9 +220,7 @@ actor GIFGenerator {
 			loopDelayOffset: loopDelayOffset
 		)
 
-		let data = try encoder.finish()
-		firstFrameSize = encoder.firstFrameSize
-		return data
+		return try encoder.finish()
 	}
 
 	// We intentionally do not use `withTaskCancellationHandler` to call `reader.cancelReading()` here because `AVAssetReader` is not thread-safe and concurrent `cancelReading()` + `copyNextSampleBuffer()` causes EXC_BAD_ACCESS crashes inside MediaToolbox. Instead, we rely on cooperative cancellation: `readFrames` checks `Task.checkCancellation()` each iteration and the `defer` block calls `cancelReading()` safely from the same thread.
@@ -197,17 +235,18 @@ actor GIFGenerator {
 		startTime: Double,
 		loopDelayOffset: Double
 	) throws {
-		try readFrames(
-			to: encoder,
-			reader: reader,
-			output: output,
-			frameTimes: frameTimes,
-			conversion: conversion,
-			totalFrameCount: totalFrameCount,
-			frameRate: frameRate,
-			startTime: startTime,
-			loopDelayOffset: loopDelayOffset
-		)
+		try readFrames(reader: reader, output: output, frameTimes: frameTimes) { image, frameNumber in
+			try addFrame(
+				to: encoder,
+				image: image,
+				frameNumber: frameNumber,
+				presentationTimestamp: max(0, frameTimes[frameNumber].seconds - startTime) + loopDelayOffset,
+				conversion: conversion,
+				totalFrameCount: totalFrameCount,
+				frameRate: frameRate,
+				loopDelayOffset: loopDelayOffset
+			)
+		}
 	}
 
 	/**
@@ -373,16 +412,14 @@ actor GIFGenerator {
 		return output
 	}
 
+	/**
+	- Parameter onFrame: Called for each of the frame times, in order, with the image that is visible at that time and the index of the time.
+	*/
 	private func readFrames(
-		to encoder: WebPEncoder,
 		reader: AVAssetReader,
 		output: AVAssetReaderVideoCompositionOutput,
 		frameTimes: [CMTime],
-		conversion: Conversion,
-		totalFrameCount: Int,
-		frameRate: Double,
-		startTime: Double,
-		loopDelayOffset: Double
+		onFrame: (CGImage, Int) throws -> Void
 	) throws {
 		guard reader.startReading() else {
 			throw Error.generateFrameFailed(reader.error ?? Error.unreadableFile)
@@ -420,16 +457,7 @@ actor GIFGenerator {
 					frameNumber < frameTimes.count,
 					sampleTime > frameTimes[frameNumber]
 				{
-					try addFrame(
-						to: encoder,
-						image: image,
-						frameNumber: frameNumber,
-						presentationTimestamp: max(0, frameTimes[frameNumber].seconds - startTime) + loopDelayOffset,
-						conversion: conversion,
-						totalFrameCount: totalFrameCount,
-						frameRate: frameRate,
-						loopDelayOffset: loopDelayOffset
-					)
+					try onFrame(image, frameNumber)
 					frameNumber += 1
 				}
 			}
@@ -444,16 +472,7 @@ actor GIFGenerator {
 			let image = try cgImage(from: previousSampleBuffer)
 
 			while frameNumber < frameTimes.count {
-				try addFrame(
-					to: encoder,
-					image: image,
-					frameNumber: frameNumber,
-					presentationTimestamp: max(0, frameTimes[frameNumber].seconds - startTime) + loopDelayOffset,
-					conversion: conversion,
-					totalFrameCount: totalFrameCount,
-					frameRate: frameRate,
-					loopDelayOffset: loopDelayOffset
-				)
+				try onFrame(image, frameNumber)
 				frameNumber += 1
 			}
 		}

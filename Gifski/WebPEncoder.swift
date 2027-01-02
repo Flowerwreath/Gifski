@@ -117,13 +117,6 @@ final class WebPEncoder {
 	private let cancellation = Cancellation()
 	private var storedFrameCount = 0
 
-	/**
-	The number of bytes the first frame takes up.
-
-	It can be much larger than the other frames, as they only store what changed.
-	*/
-	private(set) var firstFrameSize = 0
-
 	private var isFinished = false
 	private var nextFrameNumber = 0
 	private var firstTimestamp = 0.0
@@ -183,7 +176,7 @@ final class WebPEncoder {
 	The only thing it still writes after that is one function pointer in `SharpYuvInit`, which always gets the value it already has.
 	*/
 	private static let prepareLibrary: Void = {
-		// Pictures smaller than 4 pixels use a different color conversion.
+		// Pictures smaller than 4 pixels use the color conversion without `use_sharp_yuv`, which is also used for estimation.
 		for size in [2, 32] {
 			for isBlended in [false, true] {
 				guard let picture = try? Picture(width: size, height: size) else {
@@ -251,14 +244,7 @@ final class WebPEncoder {
 			throw Error.invalidState
 		}
 
-		let imagePixels = try image.pixels(as: .rgba, premultiplyAlpha: false)
-
-		let pixels = Pixels(
-			bytes: Data(imagePixels.bytes),
-			width: imagePixels.width,
-			height: imagePixels.height,
-			bytesPerRow: imagePixels.bytesPerRow
-		)
+		let pixels = try pixels(of: image)
 
 		guard frameNumber == nextFrameNumber else {
 			try storePendingFrame(
@@ -295,9 +281,7 @@ final class WebPEncoder {
 
 		// A single frame is a normal image.
 		if storedFrameCount == 0, queuedFrames.count == 1 {
-			let data = try queuedFrames.removeFirst().encoding.data()
-			firstFrameSize = data.count
-			return data
+			return try queuedFrames.removeFirst().encoding.data()
 		}
 
 		try storeQueuedFrames(untilCount: 0, nextMilliseconds: endMilliseconds)
@@ -355,11 +339,21 @@ final class WebPEncoder {
 		)
 	}
 
-	private func encode(_ pixels: Pixels, presentationTimestamp: Double) throws {
-		if muxer == nil {
-			try start(firstFrame: pixels, presentationTimestamp: presentationTimestamp)
-		}
+	private func pixels(of image: CGImage) throws -> Pixels {
+		let pixels = try image.pixels(as: .rgba, premultiplyAlpha: false)
 
+		return Pixels(
+			bytes: Data(pixels.bytes),
+			width: pixels.width,
+			height: pixels.height,
+			bytesPerRow: pixels.bytesPerRow
+		)
+	}
+
+	/**
+	- Returns: A picture with the size of the canvas.
+	*/
+	private func picture(of pixels: Pixels) throws -> Picture {
 		let picture = try Picture(width: pixels.width, height: pixels.height)
 
 		let isImported = pixels.bytes.withUnsafeBytes {
@@ -375,6 +369,16 @@ final class WebPEncoder {
 				throw Error.encodingFailed("Could not resize the frame (\(picture.value.error_code.rawValue)).")
 			}
 		}
+
+		return picture
+	}
+
+	private func encode(_ pixels: Pixels, presentationTimestamp: Double) throws {
+		if muxer == nil {
+			try start(firstFrame: pixels, presentationTimestamp: presentationTimestamp)
+		}
+
+		let picture = try picture(of: pixels)
 
 		// The duration of a frame cannot be zero.
 		let timestamp = max(milliseconds(for: presentationTimestamp), lastMilliseconds + 1)
@@ -660,10 +664,6 @@ final class WebPEncoder {
 	private func store(_ frame: QueuedFrame, endMilliseconds: Int) throws {
 		let data = try frame.encoding.data()
 
-		if storedFrameCount == 0 {
-			firstFrameSize = data.count
-		}
-
 		let result = data.withUnsafeBytes {
 			var info = WebPMuxFrameInfo()
 			info.id = WEBP_CHUNK_ANMF
@@ -685,6 +685,94 @@ final class WebPEncoder {
 
 	private func milliseconds(for presentationTimestamp: Double) -> Int {
 		Int(((presentationTimestamp - firstTimestamp) * 1000).rounded())
+	}
+}
+
+extension WebPEncoder {
+	/**
+	Measures how many bytes single frames take up in an animation, without creating one.
+	*/
+	final class FrameMeasurer {
+		private let dimensions: (width: Int, height: Int)?
+		private let quality: Double
+		private let cancellation = Cancellation()
+		private var queuedFrames = [Encoding]()
+		private var sizes = [Int]()
+
+		init(dimensions: (width: Int, height: Int)?, quality: Double) {
+			self.dimensions = dimensions
+			self.quality = quality
+		}
+
+		deinit {
+			cancellation.cancel()
+		}
+
+		/**
+		Measures the last of the given consecutive frames. The others determine which parts of it have to be stored.
+		*/
+		func measureLastFrame(of images: [CGImage]) throws {
+			guard let image = images.last else {
+				return
+			}
+
+			// Measuring a frame needs about 40 bytes per pixel, including the previous frames.
+			let maximumQueuedBytes = 1_500_000_000
+			let pixelCount = dimensions.map { $0.width * $0.height } ?? (image.width * image.height)
+			let maximumQueuedFrameCount = (maximumQueuedBytes / max(1, pixelCount * 40)).clamped(to: 1...ProcessInfo.processInfo.activeProcessorCount)
+			try finishQueuedFrames(untilCount: maximumQueuedFrameCount - 1)
+
+			queuedFrames.append(Encoding { [dimensions, quality, cancellation] in
+				let encoder = try WebPEncoder(dimensions: dimensions, quality: quality, loop: .never)
+				return try encoder.encodeLastFrame(of: images, cancellation: cancellation)
+			})
+		}
+
+		/**
+		- Returns: The sizes in the order the frames were added. It's zero if the frame looks the same as the previous one.
+		*/
+		func finish() throws -> [Int] {
+			try finishQueuedFrames(untilCount: 0)
+			return sizes
+		}
+
+		private func finishQueuedFrames(untilCount count: Int) throws {
+			while queuedFrames.count > count {
+				try Task.checkCancellation()
+				let data = try queuedFrames.removeFirst().data()
+				// The header of a frame in an animation is 12 bytes larger than the one of a still image.
+				sizes.append(data.isEmpty ? 0 : data.count + 12)
+			}
+		}
+	}
+
+	/**
+	- Returns: The data of the last frame, or empty data if it looks the same as the previous one.
+	*/
+	private func encodeLastFrame(of images: [CGImage], cancellation: Cancellation) throws -> Data {
+		// This takes most of the time, but hardly affects the size.
+		config.use_sharp_yuv = 0
+
+		for (index, image) in images.enumerated() {
+			guard !cancellation.isCancelled else {
+				throw CancellationError()
+			}
+
+			let pixels = try pixels(of: image)
+
+			if index == 0 {
+				try start(firstFrame: pixels, presentationTimestamp: 0)
+			}
+
+			let picture = try picture(of: pixels)
+			let update = try prepareUpdate(&picture.value)
+
+			if index == images.count - 1, let update {
+				return try Self.encode(update, of: picture, config: config, cancellation: cancellation)
+			}
+		}
+
+		return Data()
 	}
 }
 

@@ -2329,6 +2329,54 @@ struct AnimatedWebPTests {
 		#expect(estimatedSize < size * 1.5, "\(estimatedSize / size)")
 	}
 
+	struct EstimationCase {
+		let movingFrames: [Range<Int>]
+		var bounce = false
+	}
+
+	@Test(arguments: [
+		// Most of a screen recording stands still, so a few short bursts make up most of the size.
+		EstimationCase(movingFrames: [130..<160, 320..<350]),
+		EstimationCase(movingFrames: [116..<128, 294..<306]),
+		EstimationCase(movingFrames: [40..<90, 400..<405, 590..<600]),
+		EstimationCase(movingFrames: [0..<600], bounce: true),
+		EstimationCase(movingFrames: [130..<160, 320..<350], bounce: true)
+	])
+	func `animated WebP size estimation does not depend on when it moves`(estimationCase: EstimationCase) async throws {
+		let videoURL = try await helpers.makeTestVideo(
+			frameCount: 600,
+			size: 64,
+			codec: .proRes4444,
+			mediaTimeScale: 600,
+			presentationTimeForFrame: VideoTiming(frameRate: 30, timescale: 600).presentationTime
+		) { frameNumber in
+			let offset = estimationCase.movingFrames.contains { $0.contains(frameNumber) } ? frameNumber * 3 : 0
+
+			return try helpers.makePixelBuffer(size: 64) { x, _ in
+				let value = UInt8((((x + offset) / 4) * 73) % 251)
+				return (value, 255 - value, 90)
+			}
+		}
+		defer {
+			try? videoURL.deletingLastPathComponent().delete()
+		}
+
+		let conversion = GIFGenerator.Conversion(
+			asset: AVURLAsset(url: videoURL),
+			sourceURL: videoURL,
+			quality: 0.8,
+			dimensions: (width: 64, height: 64),
+			frameRate: 30,
+			loop: .never,
+			bounce: estimationCase.bounce
+		)
+
+		let size = Double(try await GIFGenerator.run(conversion) { _ in }.count)
+		let estimatedSize = try await GIFGenerator().estimatedSize(of: conversion)
+		#expect(estimatedSize > size * 0.8, "\(estimatedSize / size)")
+		#expect(estimatedSize < size * 1.2, "\(estimatedSize / size)")
+	}
+
 	@Test
 	func `animated WebP size estimation succeeds with the full app pipeline`() async throws {
 		let videoURL = try await helpers.makeTestVideo(frameCount: 60) { frameNumber in

@@ -5,7 +5,7 @@ import SwiftUI
 final class EstimatedFileSizeModel {
 	var estimatedFileSize: String?
 	/**
-	Calibrated naive estimate shown while the sampling estimate is running.
+	Rough estimate shown while the sampling estimate is running.
 	*/
 	var estimatedFileSizeNaive: String?
 	var error: Error?
@@ -65,7 +65,10 @@ final class EstimatedFileSizeModel {
 				return
 			}
 
-			estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
+			// The naive estimate alone can be a hundred times too large, as most of a screen recording does not change.
+			if fileSizeEstimateCalibration.ratio != nil {
+				estimatedFileSizeNaive = formattedCalibratedNaiveEstimate(fromNaiveBytes: naiveBytes)
+			}
 
 			guard let settings = getConversionSettings?() else {
 				return
@@ -73,7 +76,19 @@ final class EstimatedFileSizeModel {
 
 			do {
 				// We add 10% extra because it's better to estimate slightly too much than too little.
-				let fileSize = try await gifski.estimatedSize(of: settings) * 1.1
+				let margin = 1.1
+
+				let fileSize = try await gifski.estimatedSize(of: settings) { roughSize in
+					guard
+						!Task.isCancelled,
+						estimateRequestID == self.estimateRequestID
+					else {
+						return
+					}
+
+					fileSizeEstimateCalibration.update(naiveBytes: naiveBytes, betterBytes: roughSize * margin)
+					estimatedFileSizeNaive = formattedFileSize(roughSize * margin)
+				} * margin
 
 				try Task.checkCancellation()
 				guard estimateRequestID == self.estimateRequestID else {
